@@ -1,0 +1,1016 @@
+/**
+ * @file BookMetadataCache.cpp
+ * @brief Definitions for BookMetadataCache.
+ */
+
+#include "BookMetadataCache.h"
+
+#include <HardwareSerial.h>
+#include <Serialization.h>
+#include <ZipFile.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <vector>
+
+#include "FsHelpers.h"
+
+namespace {
+constexpr uint8_t BOOK_CACHE_VERSION = 9;
+constexpr char bookBinFile[] = "/book.bin";
+constexpr char tmpSpineBinFile[] = "/spine.bin.tmp";
+constexpr char tmpTocBinFile[] = "/toc.bin.tmp";
+constexpr char tmpCssBinFile[] = "/css.bin.tmp";
+constexpr char imageMetadataFile[] = "/image_dimensions.bin";
+constexpr char imageMetadataTempFile[] = "/image_dimensions.bin.tmp";
+constexpr uint32_t kImageMetadataMagic = 0x444D4949;
+constexpr uint8_t kImageMetadataVersion = 1;
+constexpr uint16_t kMaxImageMetadataEntries = 256;
+constexpr uint16_t kMaxImageMetadataPathBytes = 384;
+constexpr size_t kMaxOpfCssScanBytes = 64 * 1024;
+constexpr size_t kMaxParsedCssBytes = 50 * 1024;
+constexpr uint16_t kMaxMetadataTags = 256;
+constexpr uint16_t kMaxMetadataFields = 128;
+constexpr uint8_t kMaxMetadataAttributes = 16;
+constexpr uint32_t kMaxMetadataStringBytes = 64 * 1024;
+
+uint32_t metadataStringSize(const std::string& value) {
+  return sizeof(uint32_t) + static_cast<uint32_t>(value.size());
+}
+
+uint32_t serializedMetadataSize(const BookMetadataCache::BookMetadata& metadata) {
+  uint32_t size = metadataStringSize(metadata.title) + metadataStringSize(metadata.author) +
+                  metadataStringSize(metadata.description) + metadataStringSize(metadata.language) +
+                  metadataStringSize(metadata.coverItemHref) + metadataStringSize(metadata.textReferenceHref) +
+                  metadataStringSize(metadata.titleSort) + metadataStringSize(metadata.authorSort) +
+                  metadataStringSize(metadata.series) + metadataStringSize(metadata.seriesIndex) +
+                  metadataStringSize(metadata.rating) + metadataStringSize(metadata.publisher) +
+                  metadataStringSize(metadata.publicationDate) + metadataStringSize(metadata.calibreTimestamp) +
+                  metadataStringSize(metadata.calibreUuid) + sizeof(uint16_t) + sizeof(uint16_t);
+
+  const size_t tagCount = std::min(metadata.tags.size(), static_cast<size_t>(kMaxMetadataTags));
+  for (size_t i = 0; i < tagCount; ++i) size += metadataStringSize(metadata.tags[i]);
+
+  const size_t fieldCount = std::min(metadata.fields.size(), static_cast<size_t>(kMaxMetadataFields));
+  for (size_t i = 0; i < fieldCount; ++i) {
+    const auto& field = metadata.fields[i];
+    const size_t attributeCount = std::min(field.attributes.size(), static_cast<size_t>(kMaxMetadataAttributes));
+    size += metadataStringSize(field.name) + metadataStringSize(field.value) + sizeof(uint8_t);
+    for (size_t j = 0; j < attributeCount; ++j) {
+      size += metadataStringSize(field.attributes[j].name) + metadataStringSize(field.attributes[j].value);
+    }
+  }
+  return size;
+}
+
+bool readMetadataString(FsFile& file, std::string& value) {
+  if (file.position() + sizeof(uint32_t) > file.size()) return false;
+  uint32_t length = 0;
+  if (file.read(reinterpret_cast<uint8_t*>(&length), sizeof(length)) != sizeof(length) ||
+      length > kMaxMetadataStringBytes || file.position() + length > file.size()) {
+    return false;
+  }
+  value.resize(length);
+  return length == 0 || file.read(reinterpret_cast<uint8_t*>(&value[0]), length) == length;
+}
+
+bool readMetadataStringVector(FsFile& file, std::vector<std::string>& values, const uint16_t maxCount) {
+  uint16_t count = 0;
+  if (file.position() + sizeof(count) > file.size() ||
+      file.read(reinterpret_cast<uint8_t*>(&count), sizeof(count)) != sizeof(count) || count > maxCount) {
+    return false;
+  }
+  values.clear();
+  values.reserve(count);
+  for (uint16_t i = 0; i < count; ++i) {
+    std::string value;
+    if (!readMetadataString(file, value)) return false;
+    values.push_back(std::move(value));
+  }
+  return true;
+}
+
+std::string normaliseTocTitle(const std::string& title) {
+  std::string result;
+  result.reserve(title.size());
+
+  bool pendingSpace = false;
+  for (const unsigned char ch : title) {
+    if (std::isspace(ch) != 0) {
+      pendingSpace = !result.empty();
+      continue;
+    }
+    if (pendingSpace) {
+      result.push_back(' ');
+      pendingSpace = false;
+    }
+    result.push_back(static_cast<char>(ch));
+  }
+
+  return result;
+}
+}
+
+bool BookMetadataCache::beginWrite() {
+  buildMode = true;
+  spineCount = 0;
+  tocCount = 0;
+  cssCount = 0;
+  spineIndexByHref.clear();
+  INX_SERIAL.printf("[%lu] [BMC] Entering write mode\n", millis());
+  return true;
+}
+
+bool BookMetadataCache::beginContentOpfPass() {
+  INX_SERIAL.printf("[%lu] [BMC] Beginning content opf pass\n", millis());
+
+  return SdMan.openFileForWrite("BMC", cachePath + tmpSpineBinFile, spineFile);
+}
+
+bool BookMetadataCache::endContentOpfPass() {
+  spineFile.close();
+  return true;
+}
+
+bool BookMetadataCache::beginTocPass() {
+  INX_SERIAL.printf("[%lu] [BMC] Beginning toc pass\n", millis());
+
+  if (!SdMan.openFileForRead("BMC", cachePath + tmpSpineBinFile, spineFile)) {
+    return false;
+  }
+  if (!SdMan.openFileForWrite("BMC", cachePath + tmpTocBinFile, tocFile)) {
+    spineFile.close();
+    return false;
+  }
+
+  return true;
+}
+
+void BookMetadataCache::appendSyntheticTocFromSpineIfEmpty() {
+  if (!buildMode || !tocFile || spineCount == 0 || tocCount > 0) {
+    return;
+  }
+  spineFile.seek(0);
+  for (int i = 0; i < spineCount; ++i) {
+    const SpineEntry se = readSpineEntry(spineFile);
+    const std::string title = "Chapter " + std::to_string(i + 1);
+    const TocEntry entry(title, se.href, "", 1, static_cast<int16_t>(i));
+    writeTocEntry(tocFile, entry);
+    ++tocCount;
+  }
+  INX_SERIAL.printf("[%lu] [BMC] Synthetic TOC: %d spine entries (no nav/ncx rows)\n", millis(), spineCount);
+}
+
+bool BookMetadataCache::endTocPass() {
+  tocFile.close();
+  spineFile.close();
+
+  return true;
+}
+
+bool BookMetadataCache::beginCssPass() {
+  if (!buildMode) {
+    INX_SERIAL.printf("[%lu] [BMC] beginCssPass called but not in build mode\n", millis());
+    return false;
+  }
+
+  INX_SERIAL.printf("[%lu] [BMC] Beginning CSS extraction pass\n", millis());
+
+  cssCount = 0;
+
+  return SdMan.openFileForWrite("BMC", cachePath + tmpCssBinFile, cssFile);
+}
+
+bool BookMetadataCache::endCssPass() {
+  if (cssFile) {
+    cssFile.close();
+  }
+  INX_SERIAL.printf("[%lu] [BMC] Extracted %d CSS files\n", millis(), cssCount);
+  return true;
+}
+
+bool BookMetadataCache::endWrite() {
+  if (!buildMode) {
+    INX_SERIAL.printf("[%lu] [BMC] endWrite called but not in build mode\n", millis());
+    return false;
+  }
+
+  buildMode = false;
+  INX_SERIAL.printf("[%lu] [BMC] Wrote %d spine, %d TOC, %d CSS entries\n", millis(), spineCount, tocCount, cssCount);
+  return true;
+}
+
+bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMetadata& metadata) {
+  if (!SdMan.openFileForWrite("BMC", cachePath + bookBinFile, bookFile)) {
+    return false;
+  }
+
+  if (!SdMan.openFileForRead("BMC", cachePath + tmpSpineBinFile, spineFile)) {
+    bookFile.close();
+    return false;
+  }
+
+  if (!SdMan.openFileForRead("BMC", cachePath + tmpTocBinFile, tocFile)) {
+    bookFile.close();
+    spineFile.close();
+    return false;
+  }
+
+  bool hasCss = false;
+  if (SdMan.exists((cachePath + tmpCssBinFile).c_str())) {
+    if (!SdMan.openFileForRead("BMC", cachePath + tmpCssBinFile, cssFile)) {
+      INX_SERIAL.printf("[%lu] [BMC] Warning: Could not open CSS temp file\n", millis());
+    } else {
+      hasCss = true;
+
+      cssFile.seek(0);
+      cssCount = 0;
+      while (cssFile.available()) {
+        auto cssEntry = readCssEntry(cssFile);
+        cssCount++;
+        delay(1);
+      }
+      cssFile.seek(0);
+    }
+  }
+
+  constexpr uint32_t headerASize =
+      sizeof(BOOK_CACHE_VERSION) + sizeof(uint32_t) + sizeof(spineCount) + sizeof(tocCount) + sizeof(cssCount);
+  const uint32_t metadataSize = serializedMetadataSize(metadata);
+  const uint32_t lutSize = sizeof(uint32_t) * spineCount + sizeof(uint32_t) * tocCount + sizeof(uint32_t) * cssCount;
+  const uint32_t lutOffset = headerASize + metadataSize;
+
+  serialization::writePod(bookFile, BOOK_CACHE_VERSION);
+  serialization::writePod(bookFile, lutOffset);
+  serialization::writePod(bookFile, spineCount);
+  serialization::writePod(bookFile, tocCount);
+  serialization::writePod(bookFile, cssCount);
+
+  serialization::writeString(bookFile, metadata.title);
+  serialization::writeString(bookFile, metadata.author);
+  serialization::writeString(bookFile, metadata.description);
+  serialization::writeString(bookFile, metadata.language);
+  serialization::writeString(bookFile, metadata.coverItemHref);
+  serialization::writeString(bookFile, metadata.textReferenceHref);
+  serialization::writeString(bookFile, metadata.titleSort);
+  serialization::writeString(bookFile, metadata.authorSort);
+  serialization::writeString(bookFile, metadata.series);
+  serialization::writeString(bookFile, metadata.seriesIndex);
+  serialization::writeString(bookFile, metadata.rating);
+  serialization::writeString(bookFile, metadata.publisher);
+  serialization::writeString(bookFile, metadata.publicationDate);
+  serialization::writeString(bookFile, metadata.calibreTimestamp);
+  serialization::writeString(bookFile, metadata.calibreUuid);
+
+  const uint16_t tagCount = static_cast<uint16_t>(std::min(metadata.tags.size(), static_cast<size_t>(kMaxMetadataTags)));
+  serialization::writePod(bookFile, tagCount);
+  for (uint16_t i = 0; i < tagCount; ++i) serialization::writeString(bookFile, metadata.tags[i]);
+
+  const uint16_t fieldCount =
+      static_cast<uint16_t>(std::min(metadata.fields.size(), static_cast<size_t>(kMaxMetadataFields)));
+  serialization::writePod(bookFile, fieldCount);
+  for (uint16_t i = 0; i < fieldCount; ++i) {
+    const auto& field = metadata.fields[i];
+    serialization::writeString(bookFile, field.name);
+    serialization::writeString(bookFile, field.value);
+    const uint8_t attributeCount =
+        static_cast<uint8_t>(std::min(field.attributes.size(), static_cast<size_t>(kMaxMetadataAttributes)));
+    serialization::writePod(bookFile, attributeCount);
+    for (uint8_t j = 0; j < attributeCount; ++j) {
+      serialization::writeString(bookFile, field.attributes[j].name);
+      serialization::writeString(bookFile, field.attributes[j].value);
+    }
+  }
+
+  spineFile.seek(0);
+  for (int i = 0; i < spineCount; i++) {
+    uint32_t pos = spineFile.position();
+    auto spineEntry = readSpineEntry(spineFile);
+    serialization::writePod(bookFile, pos + lutOffset + lutSize);
+    if ((i & 31) == 31) delay(1);
+  }
+
+  std::vector<int16_t> firstTocIndexForSpine(spineCount, -1);
+  tocFile.seek(0);
+  for (int i = 0; i < tocCount; i++) {
+    uint32_t pos = tocFile.position();
+    auto tocEntry = readTocEntry(tocFile);
+    serialization::writePod(bookFile, pos + lutOffset + lutSize + static_cast<uint32_t>(spineFile.position()));
+    if (tocEntry.spineIndex >= 0 && tocEntry.spineIndex < static_cast<int16_t>(spineCount) &&
+        firstTocIndexForSpine[tocEntry.spineIndex] == -1) {
+      firstTocIndexForSpine[tocEntry.spineIndex] = static_cast<int16_t>(i);
+    }
+    if ((i & 31) == 31) delay(1);
+  }
+
+  if (hasCss) {
+    cssFile.seek(0);
+    uint32_t cssOffset =
+        lutOffset + lutSize + static_cast<uint32_t>(spineFile.position()) + static_cast<uint32_t>(tocFile.position());
+    for (int i = 0; i < cssCount; i++) {
+      uint32_t pos = cssFile.position();
+      auto cssEntry = readCssEntry(cssFile);
+      serialization::writePod(bookFile, pos + cssOffset);
+      if ((i & 31) == 31) delay(1);
+    }
+  } else {
+    for (int i = 0; i < cssCount; i++) {
+      serialization::writePod(bookFile, static_cast<uint32_t>(0));
+      if ((i & 31) == 31) delay(1);
+    }
+  }
+
+  ZipFile zip(epubPath);
+
+  if (!zip.open()) {
+    INX_SERIAL.printf("[%lu] [BMC] Could not open EPUB zip for size calculations\n", millis());
+    bookFile.close();
+    spineFile.close();
+    tocFile.close();
+    if (hasCss) cssFile.close();
+    return false;
+  }
+
+  // Build the central-directory index once. Without this, each spine-size
+  // lookup walks the ZIP directory again, which is especially expensive for
+  // large EPUBs with many split XHTML files.
+  const bool zipIndexReady = zip.loadAllFileStatSlims();
+  if (!zipIndexReady) {
+    INX_SERIAL.printf("[%lu] [BMC] Warning: ZIP central-directory index unavailable\n", millis());
+  }
+
+  uint32_t cumSize = 0;
+  spineFile.seek(0);
+  int lastSpineTocIndex = -1;
+  int missingTocCount = 0;
+  int missingSizeCount = 0;
+  for (int i = 0; i < spineCount; i++) {
+    auto spineEntry = readSpineEntry(spineFile);
+
+    spineEntry.tocIndex = firstTocIndexForSpine[i];
+
+    if (spineEntry.tocIndex == -1) {
+      ++missingTocCount;
+      spineEntry.tocIndex = lastSpineTocIndex;
+    }
+    lastSpineTocIndex = spineEntry.tocIndex;
+
+    size_t itemSize = 0;
+    const std::string path = FsHelpers::normalisePath(spineEntry.href);
+    if (!zip.getInflatedFileSize(path.c_str(), &itemSize)) {
+      ++missingSizeCount;
+    }
+
+    cumSize += itemSize;
+    spineEntry.cumulativeSize = cumSize;
+
+    writeSpineEntry(bookFile, spineEntry);
+    if ((i & 31) == 31) delay(1);
+  }
+
+  if (missingTocCount > 0) {
+    INX_SERIAL.printf("[%lu] [BMC] TOC fallback used for %d spine items\n", millis(), missingTocCount);
+  }
+  if (missingSizeCount > 0) {
+    INX_SERIAL.printf("[%lu] [BMC] ZIP size unavailable for %d spine items\n", millis(), missingSizeCount);
+  }
+
+  tocFile.seek(0);
+  for (int i = 0; i < tocCount; i++) {
+    auto tocEntry = readTocEntry(tocFile);
+    writeTocEntry(bookFile, tocEntry);
+    if ((i & 31) == 31) delay(1);
+  }
+
+  if (hasCss) {
+    cssFile.seek(0);
+    for (int i = 0; i < cssCount; i++) {
+      auto cssEntry = readCssEntry(cssFile);
+      writeCssEntry(bookFile, cssEntry);
+      if ((i & 31) == 31) delay(1);
+    }
+    cssFile.close();
+  }
+
+  zip.close();
+
+  bookFile.close();
+  spineFile.close();
+  tocFile.close();
+
+  INX_SERIAL.printf("[%lu] [BMC] Successfully built book.bin\n", millis());
+  return true;
+}
+
+bool BookMetadataCache::cleanupTmpFiles() const {
+  if (SdMan.exists((cachePath + tmpSpineBinFile).c_str())) {
+    SdMan.remove((cachePath + tmpSpineBinFile).c_str());
+  }
+  if (SdMan.exists((cachePath + tmpTocBinFile).c_str())) {
+    SdMan.remove((cachePath + tmpTocBinFile).c_str());
+  }
+  if (SdMan.exists((cachePath + tmpCssBinFile).c_str())) {
+    SdMan.remove((cachePath + tmpCssBinFile).c_str());
+  }
+  return true;
+}
+
+bool BookMetadataCache::loadImageMetadata(std::vector<ImageMetadataEntry>& out) const {
+  out.clear();
+  FsFile file;
+  const std::string path = cachePath + imageMetadataFile;
+  if (!SdMan.exists(path.c_str())) {
+    return true;
+  }
+  if (!SdMan.openFileForRead("BMC", path, file)) {
+    return false;
+  }
+
+  uint32_t magic = 0;
+  uint8_t version = 0;
+  uint16_t count = 0;
+  serialization::readPod(file, magic);
+  serialization::readPod(file, version);
+  serialization::readPod(file, count);
+  if (magic != kImageMetadataMagic || version != kImageMetadataVersion || count > kMaxImageMetadataEntries) {
+    file.close();
+    SdMan.remove(path.c_str());
+    return false;
+  }
+
+  out.reserve(count);
+  for (uint16_t i = 0; i < count; ++i) {
+    uint16_t pathBytes = 0;
+    serialization::readPod(file, pathBytes);
+    if (pathBytes == 0 || pathBytes > kMaxImageMetadataPathBytes || file.available() < pathBytes + 6) {
+      out.clear();
+      file.close();
+      SdMan.remove(path.c_str());
+      return false;
+    }
+    ImageMetadataEntry entry;
+    entry.path.resize(pathBytes);
+    if (file.read(&entry.path[0], pathBytes) != pathBytes) {
+      out.clear();
+      file.close();
+      SdMan.remove(path.c_str());
+      return false;
+    }
+    uint8_t valid = 0;
+    serialization::readPod(file, entry.width);
+    serialization::readPod(file, entry.height);
+    serialization::readPod(file, entry.format);
+    serialization::readPod(file, valid);
+    entry.valid = valid != 0;
+    out.push_back(std::move(entry));
+  }
+  file.close();
+  return true;
+}
+
+bool BookMetadataCache::saveImageMetadata(const std::vector<ImageMetadataEntry>& entries) const {
+  if (entries.size() > kMaxImageMetadataEntries) {
+    return false;
+  }
+  const std::string path = cachePath + imageMetadataFile;
+  const std::string tempPath = cachePath + imageMetadataTempFile;
+  FsFile file;
+  if (!SdMan.openFileForWrite("BMC", tempPath, file)) {
+    return false;
+  }
+  serialization::writePod(file, kImageMetadataMagic);
+  serialization::writePod(file, kImageMetadataVersion);
+  const uint16_t count = static_cast<uint16_t>(entries.size());
+  serialization::writePod(file, count);
+  bool ok = true;
+  for (const ImageMetadataEntry& entry : entries) {
+    if (entry.path.empty() || entry.path.size() > kMaxImageMetadataPathBytes || entry.width == 0 || entry.height == 0) {
+      ok = false;
+      break;
+    }
+    const uint16_t pathBytes = static_cast<uint16_t>(entry.path.size());
+    serialization::writePod(file, pathBytes);
+    if (file.write(entry.path.data(), pathBytes) != pathBytes) {
+      ok = false;
+      break;
+    }
+    serialization::writePod(file, entry.width);
+    serialization::writePod(file, entry.height);
+    serialization::writePod(file, entry.format);
+    const uint8_t valid = entry.valid ? 1 : 0;
+    serialization::writePod(file, valid);
+  }
+  file.sync();
+  file.close();
+  if (!ok) {
+    SdMan.remove(tempPath.c_str());
+    return false;
+  }
+  if (SdMan.exists(path.c_str())) {
+    SdMan.remove(path.c_str());
+  }
+  if (!SdMan.rename(tempPath.c_str(), path.c_str())) {
+    SdMan.remove(tempPath.c_str());
+    return false;
+  }
+  return true;
+}
+
+uint32_t BookMetadataCache::writeSpineEntry(FsFile& file, const SpineEntry& entry) const {
+  const uint32_t pos = file.position();
+  serialization::writeString(file, entry.href);
+  serialization::writePod(file, entry.cumulativeSize);
+  serialization::writePod(file, entry.tocIndex);
+  return pos;
+}
+
+uint32_t BookMetadataCache::writeTocEntry(FsFile& file, const TocEntry& entry) const {
+  const uint32_t pos = file.position();
+  serialization::writeString(file, entry.title);
+  serialization::writeString(file, entry.href);
+  serialization::writeString(file, entry.anchor);
+  serialization::writePod(file, entry.level);
+  serialization::writePod(file, entry.spineIndex);
+  return pos;
+}
+
+uint32_t BookMetadataCache::writeCssEntry(FsFile& file, const CssEntry& entry) const {
+  const uint32_t pos = file.position();
+  serialization::writeString(file, entry.path);
+  serialization::writeString(file, entry.content);
+  serialization::writePod(file, entry.size);
+  return pos;
+}
+
+void BookMetadataCache::createSpineEntry(const std::string& href) {
+  if (!buildMode || !spineFile) {
+    INX_SERIAL.printf("[%lu] [BMC] createSpineEntry called but not in build mode\n", millis());
+    return;
+  }
+
+  const SpineEntry entry(href, 0, -1);
+  writeSpineEntry(spineFile, entry);
+  spineIndexByHref.emplace(EpubPsramString(href.c_str()), static_cast<int16_t>(spineCount));
+  spineCount++;
+}
+
+void BookMetadataCache::createTocEntry(const std::string& title, const std::string& href, const std::string& anchor,
+                                       const uint8_t level) {
+  if (!buildMode || !tocFile || !spineFile) {
+    INX_SERIAL.printf("[%lu] [BMC] createTocEntry called but not in build mode\n", millis());
+    return;
+  }
+
+  int16_t spineIndex = -1;
+  const auto spineMatch = spineIndexByHref.find(href);
+  if (spineMatch != spineIndexByHref.end()) spineIndex = spineMatch->second;
+  if (spineIndex == -1) {
+    INX_SERIAL.printf("[%lu] [BMC] createTocEntry: Could not find spine item for TOC href %s\n", millis(), href.c_str());
+  }
+
+  const TocEntry entry(normaliseTocTitle(title), href, anchor, level, spineIndex);
+  writeTocEntry(tocFile, entry);
+  tocCount++;
+}
+
+void BookMetadataCache::createCssEntry(const std::string& path, const std::string& content) {
+  if (!buildMode || !cssFile) {
+    INX_SERIAL.printf("[%lu] [BMC] createCssEntry called but not in build mode\n", millis());
+    return;
+  }
+
+  if (content.size() > kMaxParsedCssBytes) {
+    INX_SERIAL.printf("[%lu] [BMC] CSS file too large: %s (%d bytes, max %d)\n", millis(), path.c_str(),
+                  (int)content.size(), static_cast<int>(kMaxParsedCssBytes));
+    return;
+  }
+
+  const CssEntry entry{path, content, static_cast<uint32_t>(content.size())};
+  writeCssEntry(cssFile, entry);
+  cssCount++;
+}
+
+bool BookMetadataCache::extractAndCacheCssFiles(const std::string& epubPath) {
+  if (!buildMode) {
+    INX_SERIAL.printf("[%lu] [BMC] extractAndCacheCssFiles called but not in build mode\n", millis());
+    return false;
+  }
+
+  ZipFile zip(epubPath);
+  if (!zip.open()) {
+    INX_SERIAL.printf("[%lu] [BMC] Could not open EPUB zip for CSS extraction\n", millis());
+    return false;
+  }
+
+  std::string containerPath = "META-INF/container.xml";
+  size_t containerSize;
+  if (!zip.getInflatedFileSize(containerPath.c_str(), &containerSize)) {
+    INX_SERIAL.printf("[%lu] [BMC] Could not find container.xml\n", millis());
+    zip.close();
+    return false;
+  }
+
+  std::string tempContainerPath = cachePath + "/.container.tmp";
+  FsFile tempFile;
+  if (!SdMan.openFileForWrite("BMC", tempContainerPath, tempFile)) {
+    zip.close();
+    return false;
+  }
+
+  if (!zip.readFileToStream(containerPath.c_str(), tempFile, 512)) {
+    tempFile.close();
+    SdMan.remove(tempContainerPath.c_str());
+    zip.close();
+    return false;
+  }
+
+  tempFile.close();
+
+  if (!SdMan.openFileForRead("BMC", tempContainerPath, tempFile)) {
+    SdMan.remove(tempContainerPath.c_str());
+    zip.close();
+    return false;
+  }
+
+  std::string containerContent;
+  containerContent.reserve(tempFile.size());
+  uint8_t buf[256];
+  while (tempFile.available()) {
+    size_t len = tempFile.read(buf, sizeof(buf));
+    containerContent.append(reinterpret_cast<char*>(buf), len);
+  }
+  tempFile.close();
+  SdMan.remove(tempContainerPath.c_str());
+
+  std::string opfPath;
+  size_t hrefPos = containerContent.find("full-path=\"");
+  if (hrefPos == std::string::npos) {
+    hrefPos = containerContent.find("full-path='");
+  }
+  if (hrefPos != std::string::npos) {
+    hrefPos += 11;
+    size_t hrefEnd = containerContent.find('"', hrefPos);
+    if (hrefEnd == std::string::npos) {
+      hrefEnd = containerContent.find('\'', hrefPos);
+    }
+    if (hrefEnd != std::string::npos) {
+      opfPath = containerContent.substr(hrefPos, hrefEnd - hrefPos);
+    }
+  }
+
+  if (opfPath.empty()) {
+    INX_SERIAL.printf("[%lu] [BMC] Could not find OPF path in container.xml\n", millis());
+    zip.close();
+    return false;
+  }
+
+  INX_SERIAL.printf("[%lu] [BMC] Found OPF: %s\n", millis(), opfPath.c_str());
+
+  size_t opfSize;
+  if (!zip.getInflatedFileSize(opfPath.c_str(), &opfSize)) {
+    INX_SERIAL.printf("[%lu] [BMC] Could not get OPF size\n", millis());
+    zip.close();
+    return false;
+  }
+
+  if (opfSize > kMaxOpfCssScanBytes) {
+    INX_SERIAL.printf("[%lu] [BMC] Skipping CSS extraction for large OPF (%u bytes)\n", millis(),
+                  static_cast<unsigned>(opfSize));
+    zip.close();
+    return true;
+  }
+
+  std::string tempOpfPath = cachePath + "/.opf.tmp";
+  if (!SdMan.openFileForWrite("BMC", tempOpfPath, tempFile)) {
+    zip.close();
+    return false;
+  }
+
+  if (!zip.readFileToStream(opfPath.c_str(), tempFile, 1024)) {
+    tempFile.close();
+    SdMan.remove(tempOpfPath.c_str());
+    zip.close();
+    return false;
+  }
+
+  tempFile.close();
+
+  if (!SdMan.openFileForRead("BMC", tempOpfPath, tempFile)) {
+    SdMan.remove(tempOpfPath.c_str());
+    zip.close();
+    return false;
+  }
+
+  std::string opfContent;
+  opfContent.reserve(tempFile.size());
+  while (tempFile.available()) {
+    size_t len = tempFile.read(buf, sizeof(buf));
+    opfContent.append(reinterpret_cast<char*>(buf), len);
+  }
+  tempFile.close();
+  SdMan.remove(tempOpfPath.c_str());
+
+  size_t searchPos = 0;
+  int cssFound = 0;
+
+  while (true) {
+    size_t itemPos = opfContent.find("<item", searchPos);
+    if (itemPos == std::string::npos) break;
+
+    size_t tagEnd = opfContent.find("/>", itemPos);
+    if (tagEnd == std::string::npos) {
+      tagEnd = opfContent.find(">", itemPos);
+    }
+    if (tagEnd == std::string::npos) {
+      searchPos = itemPos + 5;
+      continue;
+    }
+
+    size_t mediaPos = opfContent.find("media-type", itemPos);
+    if (mediaPos == std::string::npos || mediaPos > tagEnd) {
+      searchPos = itemPos + 5;
+      continue;
+    }
+
+    bool isCss = false;
+    size_t cssTypePos = opfContent.find("text/css", mediaPos);
+    if (cssTypePos != std::string::npos && cssTypePos < tagEnd) {
+      isCss = true;
+    }
+    if (!isCss) {
+      cssTypePos = opfContent.find("application/x-css", mediaPos);
+      if (cssTypePos != std::string::npos && cssTypePos < tagEnd) {
+        isCss = true;
+      }
+    }
+
+    if (isCss) {
+      size_t hrefPos = opfContent.find("href=\"", itemPos);
+      if (hrefPos == std::string::npos) {
+        hrefPos = opfContent.find("href='", itemPos);
+      }
+
+      if (hrefPos != std::string::npos && hrefPos < tagEnd) {
+        hrefPos += 6;
+        size_t hrefEnd = opfContent.find('"', hrefPos);
+        if (hrefEnd == std::string::npos) {
+          hrefEnd = opfContent.find('\'', hrefPos);
+        }
+
+        if (hrefEnd != std::string::npos && hrefEnd < tagEnd) {
+          std::string cssHref = opfContent.substr(hrefPos, hrefEnd - hrefPos);
+
+          std::string basePath = opfPath;
+          size_t lastSlash = basePath.find_last_of('/');
+          if (lastSlash != std::string::npos) {
+            basePath = basePath.substr(0, lastSlash + 1);
+          } else {
+            basePath = "";
+          }
+
+          std::string fullCssPath = basePath + cssHref;
+
+          INX_SERIAL.printf("[%lu] [BMC] Found CSS file in manifest: %s\n", millis(), fullCssPath.c_str());
+
+          size_t cssSize;
+          if (zip.getInflatedFileSize(fullCssPath.c_str(), &cssSize)) {
+            if (cssSize > kMaxParsedCssBytes) {
+              INX_SERIAL.printf("[%lu] [BMC] Skipping large CSS file: %s (%u bytes)\n", millis(), fullCssPath.c_str(),
+                            static_cast<unsigned>(cssSize));
+              searchPos = itemPos + 5;
+              continue;
+            }
+            std::string tempCssPath = cachePath + "/.css.tmp";
+            FsFile cssTempFile;
+            if (SdMan.openFileForWrite("BMC", tempCssPath, cssTempFile)) {
+              const bool cssStreamOk = zip.readFileToStream(fullCssPath.c_str(), cssTempFile, 1024);
+              if (cssStreamOk) {
+                cssTempFile.close();
+
+                if (SdMan.openFileForRead("BMC", tempCssPath, cssTempFile)) {
+                  if (cssTempFile.size() > kMaxParsedCssBytes) {
+                    INX_SERIAL.printf("[%lu] [BMC] Skipping large CSS temp file: %s (%u bytes)\n", millis(),
+                                  fullCssPath.c_str(), static_cast<unsigned>(cssTempFile.size()));
+                    cssTempFile.close();
+                    SdMan.remove(tempCssPath.c_str());
+                    searchPos = itemPos + 5;
+                    continue;
+                  }
+                  std::string cssContent;
+                  cssContent.reserve(cssTempFile.size());
+                  uint8_t cssBuf[1024];
+                  while (cssTempFile.available()) {
+                    size_t len = cssTempFile.read(cssBuf, sizeof(cssBuf));
+                    cssContent.append(reinterpret_cast<char*>(cssBuf), len);
+                  }
+                  cssTempFile.close();
+
+                  createCssEntry(fullCssPath, cssContent);
+                  cssFound++;
+                }
+              } else {
+                cssTempFile.close();
+              }
+              SdMan.remove(tempCssPath.c_str());
+            }
+          } else {
+            INX_SERIAL.printf("[%lu] [BMC] Could not get CSS file size: %s\n", millis(), fullCssPath.c_str());
+          }
+        }
+      }
+    }
+
+    searchPos = itemPos + 5;
+  }
+
+  zip.close();
+  INX_SERIAL.printf("[%lu] [BMC] Extracted %d CSS files from EPUB manifest\n", millis(), cssFound);
+  return true;
+}
+
+bool BookMetadataCache::load() {
+  if (!SdMan.openFileForRead("BMC", cachePath + bookBinFile, bookFile)) {
+    return false;
+  }
+
+  uint8_t version;
+  serialization::readPod(bookFile, version);
+  if (version != BOOK_CACHE_VERSION) {
+    INX_SERIAL.printf("[%lu] [BMC] Cache version mismatch: expected %d, got %d\n", millis(), BOOK_CACHE_VERSION, version);
+    bookFile.close();
+    return false;
+  }
+
+  serialization::readPod(bookFile, lutOffset);
+  serialization::readPod(bookFile, spineCount);
+  serialization::readPod(bookFile, tocCount);
+  serialization::readPod(bookFile, cssCount);
+
+  if (!readMetadataString(bookFile, coreMetadata.title) || !readMetadataString(bookFile, coreMetadata.author) ||
+      !readMetadataString(bookFile, coreMetadata.description) || !readMetadataString(bookFile, coreMetadata.language) ||
+      !readMetadataString(bookFile, coreMetadata.coverItemHref) ||
+      !readMetadataString(bookFile, coreMetadata.textReferenceHref) ||
+      !readMetadataString(bookFile, coreMetadata.titleSort) || !readMetadataString(bookFile, coreMetadata.authorSort) ||
+      !readMetadataString(bookFile, coreMetadata.series) || !readMetadataString(bookFile, coreMetadata.seriesIndex) ||
+      !readMetadataString(bookFile, coreMetadata.rating) || !readMetadataString(bookFile, coreMetadata.publisher) ||
+      !readMetadataString(bookFile, coreMetadata.publicationDate) ||
+      !readMetadataString(bookFile, coreMetadata.calibreTimestamp) || !readMetadataString(bookFile, coreMetadata.calibreUuid) ||
+      !readMetadataStringVector(bookFile, coreMetadata.tags, kMaxMetadataTags)) {
+    bookFile.close();
+    return false;
+  }
+
+  uint16_t fieldCount = 0;
+  if (bookFile.position() + sizeof(fieldCount) > bookFile.size() ||
+      bookFile.read(reinterpret_cast<uint8_t*>(&fieldCount), sizeof(fieldCount)) != sizeof(fieldCount) ||
+      fieldCount > kMaxMetadataFields) {
+    bookFile.close();
+    return false;
+  }
+  coreMetadata.fields.clear();
+  coreMetadata.fields.reserve(fieldCount);
+  for (uint16_t i = 0; i < fieldCount; ++i) {
+    MetadataField field;
+    uint8_t attributeCount = 0;
+    if (!readMetadataString(bookFile, field.name) || !readMetadataString(bookFile, field.value) ||
+        bookFile.position() + sizeof(attributeCount) > bookFile.size() ||
+        bookFile.read(reinterpret_cast<uint8_t*>(&attributeCount), sizeof(attributeCount)) != sizeof(attributeCount) ||
+        attributeCount > kMaxMetadataAttributes) {
+      bookFile.close();
+      return false;
+    }
+    field.attributes.reserve(attributeCount);
+    for (uint8_t j = 0; j < attributeCount; ++j) {
+      MetadataAttribute attribute;
+      if (!readMetadataString(bookFile, attribute.name) || !readMetadataString(bookFile, attribute.value)) {
+        bookFile.close();
+        return false;
+      }
+      field.attributes.push_back(std::move(attribute));
+    }
+    coreMetadata.fields.push_back(std::move(field));
+  }
+  if (bookFile.position() != lutOffset) {
+    bookFile.close();
+    return false;
+  }
+
+  loaded = true;
+  INX_SERIAL.printf("[%lu] [BMC] Loaded cache data: %d spine, %d TOC, %d CSS entries\n", millis(), spineCount, tocCount,
+                cssCount);
+  return true;
+}
+
+BookMetadataCache::SpineEntry BookMetadataCache::getSpineEntry(const int index) {
+  if (!loaded) {
+    INX_SERIAL.printf("[%lu] [BMC] getSpineEntry called but cache not loaded\n", millis());
+    return {};
+  }
+
+  if (index < 0 || index >= static_cast<int>(spineCount)) {
+    INX_SERIAL.printf("[%lu] [BMC] getSpineEntry index %d out of range\n", millis(), index);
+    return {};
+  }
+
+  bookFile.seek(lutOffset + sizeof(uint32_t) * index);
+  uint32_t spineEntryPos;
+  serialization::readPod(bookFile, spineEntryPos);
+  bookFile.seek(spineEntryPos);
+  return readSpineEntry(bookFile);
+}
+
+BookMetadataCache::TocEntry BookMetadataCache::getTocEntry(const int index) {
+  if (!loaded) {
+    INX_SERIAL.printf("[%lu] [BMC] getTocEntry called but cache not loaded\n", millis());
+    return {};
+  }
+
+  if (index < 0 || index >= static_cast<int>(tocCount)) {
+    INX_SERIAL.printf("[%lu] [BMC] getTocEntry index %d out of range\n", millis(), index);
+    return {};
+  }
+
+  bookFile.seek(lutOffset + sizeof(uint32_t) * spineCount + sizeof(uint32_t) * index);
+  uint32_t tocEntryPos;
+  serialization::readPod(bookFile, tocEntryPos);
+  bookFile.seek(tocEntryPos);
+  return readTocEntry(bookFile);
+}
+
+BookMetadataCache::CssEntry BookMetadataCache::getCssEntry(const int index) {
+  if (!loaded) {
+    INX_SERIAL.printf("[%lu] [BMC] getCssEntry called but cache not loaded\n", millis());
+    return {};
+  }
+
+  if (index < 0 || index >= static_cast<int>(cssCount)) {
+    INX_SERIAL.printf("[%lu] [BMC] getCssEntry index %d out of range\n", millis(), index);
+    return {};
+  }
+
+  bookFile.seek(lutOffset + sizeof(uint32_t) * spineCount + sizeof(uint32_t) * tocCount + sizeof(uint32_t) * index);
+  uint32_t cssEntryPos;
+  serialization::readPod(bookFile, cssEntryPos);
+  bookFile.seek(cssEntryPos);
+  return readCssEntry(bookFile);
+}
+
+std::string BookMetadataCache::getCssContent(const std::string& cssPath) {
+  if (!loaded) {
+    INX_SERIAL.printf("[%lu] [BMC] getCssContent called but cache not loaded\n", millis());
+    return "";
+  }
+
+  for (int i = 0; i < static_cast<int>(cssCount); i++) {
+    auto cssEntry = getCssEntry(i);
+    if (cssEntry.path == cssPath) {
+      return cssEntry.content;
+    }
+  }
+
+  INX_SERIAL.printf("[%lu] [BMC] CSS file not found: %s\n", millis(), cssPath.c_str());
+  return "";
+}
+
+std::vector<std::string> BookMetadataCache::getAllCssPaths() {
+  std::vector<std::string> paths;
+  if (!loaded) {
+    INX_SERIAL.printf("[%lu] [BMC] getAllCssPaths called but cache not loaded\n", millis());
+    return paths;
+  }
+
+  paths.reserve(cssCount);
+  for (int i = 0; i < static_cast<int>(cssCount); i++) {
+    auto cssEntry = getCssEntry(i);
+    paths.push_back(cssEntry.path);
+  }
+
+  return paths;
+}
+
+BookMetadataCache::SpineEntry BookMetadataCache::readSpineEntry(FsFile& file) const {
+  SpineEntry entry;
+  serialization::readString(file, entry.href);
+  serialization::readPod(file, entry.cumulativeSize);
+  serialization::readPod(file, entry.tocIndex);
+  return entry;
+}
+
+BookMetadataCache::TocEntry BookMetadataCache::readTocEntry(FsFile& file) const {
+  TocEntry entry;
+  serialization::readString(file, entry.title);
+  serialization::readString(file, entry.href);
+  serialization::readString(file, entry.anchor);
+  serialization::readPod(file, entry.level);
+  serialization::readPod(file, entry.spineIndex);
+  return entry;
+}
+
+BookMetadataCache::CssEntry BookMetadataCache::readCssEntry(FsFile& file) const {
+  CssEntry entry;
+  serialization::readString(file, entry.path);
+  serialization::readString(file, entry.content);
+  serialization::readPod(file, entry.size);
+  return entry;
+}

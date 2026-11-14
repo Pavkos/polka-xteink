@@ -1,0 +1,227 @@
+diff --git a/src/Arduino.h b/src/Arduino.h
+index 6ddeb13..9476300 100644
+--- a/src/Arduino.h
++++ b/src/Arduino.h
+@@ -52,6 +52,8 @@ inline int digitalRead(int /*pin*/) { return 1; }
+ #include "WString.h"
+
+ struct ESPMock {
++ uint64_t getEfuseMac() const {return 0x123456789abc;}
++ unsigned getChipCores() const {return 2;} unsigned getCpuFreqMHz() const {return 240;} unsigned getPsramSize() const {return 8388608;}
+   static constexpr uint32_t HEAP_SIZE = 1024 * 1024;
+
+   static uint32_t heapValue(const char *name) {
+diff --git a/src/BatteryMonitor.h b/src/BatteryMonitor.h
+index b0a39b1..9db102c 100644
+--- a/src/BatteryMonitor.h
++++ b/src/BatteryMonitor.h
+@@ -2,6 +2,7 @@
+ class BatteryMonitor {
+ public:
+   BatteryMonitor(int pin, int factor = -1) {}
++  static bool configureCharger() {return false;}
+   void begin() {}
+   static bool loadDesignCapacity() { return false; }
+   int getVoltage() { return 4200; }
+diff --git a/src/HalDisplay.cpp b/src/HalDisplay.cpp
+index 22ac890..784f1f9 100644
+--- a/src/HalDisplay.cpp
++++ b/src/HalDisplay.cpp
+@@ -376,6 +376,7 @@ void HalDisplay::begin() {
+                             SDL_WINDOWPOS_UNDEFINED, winW, winH,
+                             SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI);
+   sdl_renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
++  if (!sdl_renderer) sdl_renderer = SDL_CreateRenderer(window,-1,SDL_RENDERER_SOFTWARE);
+
+   // Keep all rendering logic in logical (winW×winH) coordinates; SDL maps to
+   // drawable pixels.
+diff --git a/src/HalDisplay.h b/src/HalDisplay.h
+index b1d6f13..ecb4f59 100644
+--- a/src/HalDisplay.h
++++ b/src/HalDisplay.h
+@@ -74,6 +74,11 @@ public:
+   void waitRefreshComplete();
+   bool supportsAsyncRefresh() const;
+   void displayWindow(int x, int y, int w, int h);
++  void displayWindow(int x,int y,int w,int h,RefreshMode){displayWindow(x,y,w,h);}
++  bool refreshBusy() const {return false;}
++  void syncWriteBufferFromActive() {}
++  void displayGrayBufferWindow(int,int,int,int,bool,bool){ displayGrayBuffer(); }
++  bool supportsWindowedQuality() const {return false;}
+   void refreshDisplay(RefreshMode mode = RefreshMode::FAST_REFRESH,
+                       bool turnOffScreen = false);
+   void setBusyWaitSliceHook(bool (*)(int8_t, uint8_t)) {}
+diff --git a/src/HalGPIO.h b/src/HalGPIO.h
+index 82f717c..cd3fa35 100644
+--- a/src/HalGPIO.h
++++ b/src/HalGPIO.h
+@@ -44,7 +44,22 @@ private:
+   DeviceType _deviceType = DeviceType::X4;
+
+ public:
++  struct DateTime { uint16_t year;uint8_t month,day,hour,minute,second,weekday; };
++  bool readDateTime(DateTime&) const {return false;}
++  bool writeDateTime(const DateTime&) const {return false;}
++  bool syncRtcFromSystemTime() const {return false;}
+   HalGPIO() = default;
++  enum class TouchSwipe : uint8_t {None, Up, Down, Left, Right};
++  enum class MotionGesture : uint8_t {None, Previous, Next};
++  MotionGesture readMotionGesture(uint8_t,uint8_t,uint8_t) { return MotionGesture::None; }
++  bool isTouchPressed() const {float x,y;return isTouchHeldAt(x,y);}
++  bool wasTouchPressedAt(float& x,float& y) const {return wasTouchDown(x,y);}
++  bool touchSwipeStart(float& x,float& y) const {float a,b;return wasSwipe(x,y,a,b);}
++  bool touchSwipeEnd(float& x,float& y) const {float a,b;return wasSwipe(a,b,x,y);}
++  TouchSwipe touchSwipe() const {float x,y,a,b;if(!wasSwipe(x,y,a,b))return TouchSwipe::None;return (std::abs(a-x)>std::abs(b-y)) ? (a>x?TouchSwipe::Right:TouchSwipe::Left):(b>y?TouchSwipe::Down:TouchSwipe::Up);}
++  void discardTouchSwipe() {discardBufferedTouch();}
++  void ignoreCurrentTouchUntilRelease() {suppressTouchContact();}
++
+
+   // Inline device type helpers for cleaner downstream checks
+   inline bool deviceIsX3() const { return _deviceType == DeviceType::X3; }
+diff --git a/src/HalStorage.h b/src/HalStorage.h
+index 5e33d4b..35f294d 100644
+--- a/src/HalStorage.h
++++ b/src/HalStorage.h
+@@ -60,6 +60,7 @@ public:
+   HalFile open(const char *path, const oflag_t oflag = O_RDONLY);
+   bool mkdir(const char *path, const bool pFlag = true);
+   bool exists(const char *path);
++  void shutdown() {}
+   bool remove(const char *path);
+   bool rename(const char *oldPath, const char *newPath);
+   bool replaceFile(const char *tmpPath, const char *path);
+@@ -128,6 +129,7 @@ public:
+   bool isDirectory() const;
+   void rewindDirectory();
+   bool close();
++  bool openNext(HalFile* dir, int) { *this=dir->openNextFile(); return (bool)*this; }
+   HalFile openNextFile();
+   bool isOpen() const;
+   operator bool() const;
+diff --git a/src/WString.h b/src/WString.h
+index 3f57915..c3f2f79 100644
+--- a/src/WString.h
++++ b/src/WString.h
+@@ -185,3 +185,5 @@ inline String operator+(const char *lhs, const String &rhs) {
+   res += rhs.c_str();
+   return res;
+ }
++
++inline String operator+(const String& lhs,int n){return lhs+String(n);}
+diff --git a/src/WiFi.h b/src/WiFi.h
+index 677bdb7..c194af8 100644
+--- a/src/WiFi.h
++++ b/src/WiFi.h
+@@ -201,20 +201,23 @@ public:
+     return currentStatus;
+   }
+   wl_status_t status() { return currentStatus; }
++  int hostByName(const char*, IPAddress&) { return 0; }
+   IPAddress localIP() {
+     return currentStatus == WL_CONNECTED ? IPAddress(127, 0, 0, 1)
+                                          : IPAddress();
+   }
+   void persistent(bool) {}
+-  void disconnect(bool wifioff = false, bool eraseap = false) {
++  bool disconnect(bool wifioff = false, bool eraseap = false) {
+     (void)wifioff;
+     (void)eraseap;
+     currentStatus = WL_DISCONNECTED;
++    return true;
+   }
+-  void mode(int mode) {
++  bool mode(int mode) {
+     currentMode = static_cast<wifi_mode_t>(mode);
+     if (mode == WIFI_OFF)
+       currentStatus = WL_DISCONNECTED;
++    return true;
+   }
+   bool softAP(const char *ssid, const char *pass = NULL, int channel = 1,
+               int hidden = 0, int max_connection = 4) {
+diff --git a/src/esp_heap_caps.h b/src/esp_heap_caps.h
+index 01712a4..14aa17c 100644
+--- a/src/esp_heap_caps.h
++++ b/src/esp_heap_caps.h
+@@ -6,9 +6,15 @@
+ #include "Arduino.h"
+
+ constexpr unsigned MALLOC_CAP_DEFAULT = 1U << 0;
++#ifndef MALLOC_CAP_SPIRAM
+ constexpr unsigned MALLOC_CAP_SPIRAM = 1U << 1;
++#endif
++#ifndef MALLOC_CAP_INTERNAL
+ constexpr unsigned MALLOC_CAP_INTERNAL = 1U << 2;
++#endif
++#ifndef MALLOC_CAP_8BIT
+ constexpr unsigned MALLOC_CAP_8BIT = 1U << 3;
++#endif
+
+ inline size_t simulatorPsramBytes() {
+ #if defined(BOARD_HAS_PSRAM)
+@@ -35,3 +41,5 @@ inline void* heap_caps_malloc(const size_t size, unsigned /*caps*/) { return std
+ inline void* heap_caps_realloc(void* ptr, const size_t size, unsigned /*caps*/) { return std::realloc(ptr, size); }
+
+ inline void heap_caps_free(void* ptr) { std::free(ptr); }
++
++inline void* heap_caps_calloc(size_t a,size_t b,unsigned){return std::calloc(a,b);}
+diff --git a/src/esp_http_client.h b/src/esp_http_client.h
+index 5a05fe9..f50afdd 100644
+--- a/src/esp_http_client.h
++++ b/src/esp_http_client.h
+@@ -42,6 +42,7 @@ struct esp_http_client_event_t {
+ typedef esp_err_t (*http_event_handler_cb)(esp_http_client_event_t *evt);
+
+ struct esp_http_client_config_t {
++ bool disable_auto_redirect=false;
+   const char *url = nullptr;
+   http_event_handler_cb event_handler = nullptr;
+   int timeout_ms = 0;
+@@ -258,3 +259,7 @@ inline esp_err_t esp_http_client_cleanup(esp_http_client_handle_t handle) {
+ extern "C" {
+ inline esp_err_t esp_crt_bundle_attach(void *) { return ESP_OK; }
+ }
++
++inline int esp_http_client_write(esp_http_client_handle_t,const char*,int){return -1;}
++
++inline esp_err_t esp_http_client_set_method(esp_http_client_handle_t,esp_http_client_method_t) {return ESP_OK;}
+diff --git a/src/esp_wifi.h b/src/esp_wifi.h
+index 4c7aa5a..39a0e20 100644
+--- a/src/esp_wifi.h
++++ b/src/esp_wifi.h
+@@ -28,3 +28,12 @@ inline esp_err_t esp_wifi_get_ps(wifi_ps_type_t *ps) {
+   return ESP_OK;
+ }
+ inline esp_err_t esp_wifi_stop() { return ESP_OK; }
++
++enum { WIFI_SCAN_TYPE_ACTIVE = 0 };
++struct wifi_scan_config_t { bool show_hidden; int scan_type; struct {struct {unsigned min,max;} active;} scan_time; };
++#include "WiFi.h"
++struct wifi_ap_record_t {uint8_t ssid[33], bssid[6], primary; int rssi; wifi_auth_mode_t authmode;};
++inline esp_err_t esp_wifi_scan_stop(){return ESP_OK;}
++inline esp_err_t esp_wifi_scan_start(wifi_scan_config_t*,bool){return ESP_FAIL;}
++inline esp_err_t esp_wifi_scan_get_ap_num(uint16_t* n){*n=0;return ESP_OK;}
++inline esp_err_t esp_wifi_scan_get_ap_records(uint16_t* n,wifi_ap_record_t*){*n=0;return ESP_OK;}
+diff --git a/src/freertos/FreeRTOS.h b/src/freertos/FreeRTOS.h
+index 6613d6c..5acfac4 100644
+--- a/src/freertos/FreeRTOS.h
++++ b/src/freertos/FreeRTOS.h
+@@ -53,3 +53,7 @@ struct SimTaskHandle {
+   const char *name = "sim-task";
+ };
+ typedef SimTaskHandle *TaskHandle_t;
++
++#ifndef tskIDLE_PRIORITY
++#define tskIDLE_PRIORITY 0
++#endif
+diff --git a/src/freertos/task.h b/src/freertos/task.h
+index 8de7e82..5efefd2 100644
+--- a/src/freertos/task.h
++++ b/src/freertos/task.h
+@@ -102,3 +102,7 @@ inline void vTaskDelay(uint32_t ticks) {
+   std::this_thread::sleep_for(std::chrono::milliseconds(
+       static_cast<int64_t>(ticks) * portTICK_PERIOD_MS));
+ }
++
++template<class A,class B> inline TaskHandle_t xTaskCreateStatic(void(*fn)(void*),const char* name,uint32_t depth,void* param,int priority,A*,B*){TaskHandle_t h=nullptr;xTaskCreate(fn,name,depth,param,priority,&h);return h;}
++
++inline void xTaskNotifyGive(TaskHandle_t t) { xTaskNotify(t,0,0); }

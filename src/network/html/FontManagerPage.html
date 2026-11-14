@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-ru-text>Полка — Fonts</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #fafafa; color: #1a1a1a; font: 15px/1.45 system-ui, sans-serif; }
+    .container { max-width: 720px; margin: 0 auto; padding: 28px 18px; }
+    h1 { text-align: center; margin: 0 0 22px; font-size: 26px; }
+    .nav-links { display: flex; justify-content: center; gap: 4px; flex-wrap: wrap; margin-bottom: 22px; padding-bottom: 10px; border-bottom: 1px solid #ebebeb; }
+    .nav-btn { padding: 6px 12px; border-radius: 6px; color: #555; text-decoration: none; font-size: 13px; }
+    .nav-btn.active { background: #111; color: #fff; }
+    .card { margin-bottom: 20px; padding: 20px; border: 1px solid #eee; border-radius: 12px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+    .contents-header { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+    .contents-title { margin: 0; font-size: 18px; }
+    .summary-inline, .font-meta { color: #6e6e73; font-size: 13px; }
+    .folder-input, input[type=file] { width: 100%; margin-bottom: 14px; padding: 12px; border: 1px solid #ddd; border-radius: 10px; background: #fff; font: inherit; }
+    .face { margin-bottom: 14px; }
+    .face label { display: block; margin-bottom: 6px; font-weight: 600; font-size: 13px; }
+    .modal-btn, .font-action { border: 0; border-radius: 999px; padding: 10px 16px; background: #111; color: #fff; font-weight: 600; cursor: pointer; }
+    .font-action { padding: 8px 12px; background: #efeff1; color: #222; font-size: 12px; }
+    .font-action.danger { background: #fff0f0; color: #c62828; }
+    .modal-btn:disabled { opacity: .55; cursor: wait; }
+    .progress-wrap { display: none; margin-top: 18px; }
+    .progress-bar { height: 4px; overflow: hidden; border-radius: 4px; background: #e8e8ed; }
+    .progress-fill { width: 0; height: 100%; background: #111; transition: width .2s ease; }
+    .progress-text { margin-top: 8px; text-align: center; color: #6e6e73; font-size: 12px; }
+    .modal-log { max-height: 180px; overflow-y: auto; margin-top: 18px; padding: 12px; border-radius: 10px; background: #f4f4f4; font-size: 12px; }
+    .font-list { display: flex; flex-direction: column; gap: 8px; }
+    .font-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #f0f0f0; }
+    .font-row:last-child { border-bottom: 0; }
+    .font-name { font-weight: 650; word-break: break-word; }
+    .font-actions { display: flex; gap: 8px; flex: 0 0 auto; }
+    .no-files { padding: 24px 10px; text-align: center; color: #8e8e93; }
+    .footer { padding-top: 28px; color: #8e8e93; font-size: 12px; text-align: center; }
+    @media (max-width: 600px) { .font-row { align-items: flex-start; } .font-actions { flex-direction: column; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="nav-links">
+      <a class="nav-btn" href="/" data-ru-text>Dashboard</a>
+      <a class="nav-btn" href="/files" data-ru-text>Files</a>
+      <a class="nav-btn" href="/epub" data-ru-text>Epub</a>
+      <a class="nav-btn active" href="/font-manager" data-ru-text>Fonts</a>
+      <a class="nav-btn" href="/settings" data-ru-text>Settings</a>
+    </div>
+
+    <div class="card">
+      <div class="contents-header">
+        <h2 class="contents-title" data-ru-text>Install SD font family</h2>
+        <span class="summary-inline" data-ru-text>Original TTF/OTF files → /fonts/&lt;name&gt;/</span>
+      </div>
+      <input id="fontFamilyInput" class="folder-input" placeholder="Folder name on SD" oninput="updateFontPathPreview()" data-ru-attrs="placeholder">
+      <div class="summary-inline" style="margin:-4px 0 16px" data-ru-text>Target: <strong>/fonts/<span id="fontInstallPathPreview">—</span>/</strong></div>
+      <div class="face"><label for="fontFileRegular" data-ru-text>Regular (required)</label><input id="fontFileRegular" type="file" accept=".ttf,.otf,.TTF,.OTF"></div>
+      <div class="face"><label for="fontFileBold" data-ru-text>Bold (optional)</label><input id="fontFileBold" type="file" accept=".ttf,.otf,.TTF,.OTF"></div>
+      <div class="face"><label for="fontFileItalic" data-ru-text>Italic (optional)</label><input id="fontFileItalic" type="file" accept=".ttf,.otf,.TTF,.OTF"></div>
+      <div class="face"><label for="fontFileBoldItalic" data-ru-text>Bold italic (optional)</label><input id="fontFileBoldItalic" type="file" accept=".ttf,.otf,.TTF,.OTF"></div>
+      <button id="fontInstallSubmitBtn" class="modal-btn" onclick="runFontInstall()" data-ru-text>Upload source fonts to SD</button>
+      <div id="fontInstallProgressWrap" class="progress-wrap"><div class="progress-bar"><div id="fontInstallProgressFill" class="progress-fill"></div></div><div id="fontInstallProgressText" class="progress-text"></div></div>
+      <div id="fontMgrLog" class="modal-log" data-ru-text>Select a Regular font to begin.</div>
+    </div>
+
+    <div class="card">
+      <div class="contents-header"><h2 class="contents-title" data-ru-text>Installed custom fonts</h2><button class="font-action" onclick="loadInstalledFonts()" type="button" data-ru-text>Refresh</button></div>
+      <div class="font-list" id="installedFontList"><div class="no-files" data-ru-text>Loading fonts...</div></div>
+    </div>
+    <div class="footer" data-ru-text>Fonts remain as TTF/OTF files and are rasterized by the reader only when needed.</div>
+  </div>
+  <script>
+    function safeHtml(value) { return String(value || '').replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+    function sanitizeFamilyName(value) { var name = String(value || '').trim().replace(/[^a-zA-Z0-9 _-]/g, '_').replace(/\s+/g, '_'); return name ? name.slice(0, 48) : 'CustomFont'; }
+    function updateFontPathPreview() { document.getElementById('fontInstallPathPreview').textContent = sanitizeFamilyName(document.getElementById('fontFamilyInput').value); }
+    function addLog(message) { var log = document.getElementById('fontMgrLog'); var row = document.createElement('div'); row.textContent = message; log.appendChild(row); log.scrollTop = log.scrollHeight; }
+    function clearLog() { document.getElementById('fontMgrLog').innerHTML = ''; }
+    async function mkdirQuiet(path, name) { var body = new FormData(); body.append('path', path); body.append('name', name); var response = await fetch('/mkdir', {method:'POST', body:body}); var text = await response.text(); if (response.ok || (response.status === 400 && text.includes('already'))) return; throw new Error(text || PolkaWeb.t("mkdir failed")); }
+    async function uploadFile(file, filename, path) { var body = new FormData(); body.append('file', file, filename); var response = await fetch('/upload?path=' + encodeURIComponent(path), {method:'POST', body:body}); if (!response.ok) throw new Error(PolkaWeb.t(await response.text()) || PolkaWeb.t("upload failed")); }
+    function extension(file) { var match = String(file.name || '').match(/\.(ttf|otf)$/i); return match ? match[1].toLowerCase() : 'ttf'; }
+    async function runFontInstall() {
+      var fields = [['Regular', 'fontFileRegular'], ['Bold', 'fontFileBold'], ['Italic', 'fontFileItalic'], ['BoldItalic', 'fontFileBoldItalic']];
+      var selected = fields.map(function (entry) { var input = document.getElementById(entry[1]); return {style:entry[0], file:input.files[0]}; }).filter(function (entry) { return entry.file; });
+      if (!selected.length || !selected.some(function (entry) { return entry.style === 'Regular'; })) return alert(PolkaWeb.t("Select a Regular font file."));
+      var family = sanitizeFamilyName(document.getElementById('fontFamilyInput').value), folder = '/fonts/' + family;
+      var button = document.getElementById('fontInstallSubmitBtn'), wrap = document.getElementById('fontInstallProgressWrap'), fill = document.getElementById('fontInstallProgressFill'), text = document.getElementById('fontInstallProgressText');
+      button.disabled = true; wrap.style.display = 'block'; fill.style.width = '5%'; text.textContent = PolkaWeb.t("Preparing…"); clearLog(); addLog(PolkaWeb.t("Uploading source fonts to ") + folder + '/');
+      try {
+        await mkdirQuiet('/', 'fonts'); await mkdirQuiet('/fonts', family);
+        for (var i = 0; i < selected.length; i++) { var item = selected[i]; var filename = item.style + '.' + extension(item.file); await uploadFile(item.file, filename, folder); fill.style.width = (10 + Math.round(85 * (i + 1) / selected.length)) + '%'; text.textContent = PolkaWeb.t("Uploaded ") + filename; addLog(PolkaWeb.t("Uploaded ") + filename); }
+        try { var rescan = await fetch('/api/fonts/rescan', {method:'POST'}); if (rescan.ok) addLog(PolkaWeb.t("Font list refreshed on device.")); } catch (_) {}
+        fill.style.width = '100%'; text.textContent = PolkaWeb.t("Done"); await loadInstalledFonts();
+      } catch (error) { addLog(PolkaWeb.t("Error: ") + PolkaWeb.t(error.message)); text.textContent = PolkaWeb.t("Failed"); fill.style.width = '0%'; }
+      finally { button.disabled = false; }
+    }
+    function fontPath(name) { return '/fonts/' + name; }
+    async function loadInstalledFonts() {
+      var list = document.getElementById('installedFontList'); list.innerHTML = ("<div class=\"no-files\">" + PolkaWeb.t("Loading fonts...") + "</div>");
+      try { var response = await fetch('/api/files?path=' + encodeURIComponent('/fonts')); if (!response.ok) throw new Error(PolkaWeb.t("Unable to read /fonts")); var folders = (await response.json()).filter(function (item) { return item.isDirectory; }).sort(function (a,b) { return String(a.name).localeCompare(String(b.name)); });
+        if (!folders.length) { list.innerHTML = ("<div class=\"no-files\">" + PolkaWeb.t("No custom fonts installed.") + "</div>"); return; }
+        list.innerHTML = folders.map(function (folder) { var id = 'fontMeta-' + encodeURIComponent(folder.name); return '<div class="font-row"><div><div class="font-name">' + safeHtml(folder.name) + '</div><div class="font-meta" id="' + id + ("\">" + PolkaWeb.t("Checking files...") + "</div></div><div class=\"font-actions\"><button class=\"font-action\" onclick=\"renameInstalledFont('") + encodeURIComponent(folder.name) + ("')\" type=\"button\">" + PolkaWeb.t("Rename") + "</button><button class=\"font-action danger\" onclick=\"deleteInstalledFont('") + encodeURIComponent(folder.name) + ("')\" type=\"button\">" + PolkaWeb.t("Delete") + "</button></div></div>"); }).join('');
+        folders.forEach(function (folder) { countFontFiles(folder.name); });
+      } catch (_) { list.innerHTML = ("<div class=\"no-files\">" + PolkaWeb.t("Could not load custom fonts.") + "</div>"); }
+    }
+    async function countFontFiles(name) { var target = document.getElementById('fontMeta-' + encodeURIComponent(name)); try { var response = await fetch('/api/files?path=' + encodeURIComponent(fontPath(name))); var files = response.ok ? await response.json() : []; var count = files.filter(function (item) { return !item.isDirectory && /\.(ttf|otf)$/i.test(item.name); }).length; target.textContent = PolkaWeb.format("fontCount", count); } catch (_) { target.textContent = PolkaWeb.t("Unable to read files"); } }
+    async function renameInstalledFont(encoded) { var oldName = decodeURIComponent(encoded), next = prompt(PolkaWeb.t("Rename font folder"), oldName); if (next === null) return; next = sanitizeFamilyName(next); if (next === oldName) return; var body = new FormData(); body.append('path', fontPath(oldName)); body.append('name', next); var response = await fetch('/rename', {method:'POST', body:body}); if (!response.ok) return alert(PolkaWeb.t(await response.text()) || PolkaWeb.t("Rename failed")); await fetch('/api/fonts/rescan', {method:'POST'}).catch(function () {}); await loadInstalledFonts(); }
+    async function deleteEntry(path, type) { var body = new FormData(); body.append('path', path); body.append('type', type); var response = await fetch('/delete', {method:'POST', body:body}); if (!response.ok) throw new Error(PolkaWeb.t(await response.text()) || PolkaWeb.t("Delete failed")); }
+    async function deleteFolder(path) { var response = await fetch('/api/files?path=' + encodeURIComponent(path)); if (response.ok) { for (var item of await response.json()) { var child = path + '/' + item.name; if (item.isDirectory) await deleteFolder(child); else await deleteEntry(child, 'file'); } } await deleteEntry(path, 'folder'); }
+    async function deleteInstalledFont(encoded) { var name = decodeURIComponent(encoded); if (!confirm(PolkaWeb.t("Delete custom font \"") + name + PolkaWeb.t("\" and its TTF/OTF files?"))) return; try { await deleteFolder(fontPath(name)); await fetch('/api/fonts/rescan', {method:'POST'}).catch(function () {}); await loadInstalledFonts(); } catch (error) { alert(PolkaWeb.t(error.message) || PolkaWeb.t("Delete failed")); } }
+    document.addEventListener('DOMContentLoaded', function () { updateFontPathPreview(); loadInstalledFonts(); });
+  </script>
+</body>
+</html>

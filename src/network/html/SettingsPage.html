@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title data-ru-text>Полка — Settings</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #fafafa; color: #1a1a1a; font-family: "Atkinson Hyperlegible", system-ui, sans-serif; line-height: 1.45; }
+    .container { max-width: 760px; margin: 0 auto; padding: 28px 18px; }
+    .header { text-align: center; margin-bottom: 22px; }
+    .header h1 { margin: 0; color: #111; font-size: 26px; }
+    .nav-links { display: flex; justify-content: center; gap: 2px; flex-wrap: wrap; margin-bottom: 22px; padding-bottom: 8px; border-bottom: 1px solid #ebebeb; }
+    .nav-btn { padding: 6px 12px; border-radius: 6px; color: #555; text-decoration: none; font-size: 13px; font-weight: 500; }
+    .nav-btn:hover { background: #eee; color: #111; }
+    .nav-btn.active { background: #111; color: #fff; }
+    .tabs { display: flex; justify-content: center; gap: 8px; margin-bottom: 24px; }
+    .tab-btn, button { border: 0; border-radius: 999px; font: inherit; cursor: pointer; }
+    .tab-btn { padding: 10px 28px; background: #e8e8ed; color: #1d1d1f; font-size: 15px; font-weight: 600; }
+    .tab-btn.active, .btn-primary { background: #111; color: #fff; }
+    .tab-btn:hover:not(.active), .btn-secondary:hover { background: #dcdce0; }
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+    .settings-section { margin-bottom: 18px; overflow: hidden; border: 1px solid #eee; border-radius: 12px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
+    .section-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px 6px; }
+    .section-header h2 { margin: 0; color: #1d1d1f; font-size: 17px; }
+    .setting-item { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 12px 18px; border-bottom: 1px solid #f0f0f0; }
+    .setting-item:last-child { border-bottom: 0; }
+    .setting-label { color: #1d1d1f; font-size: 14px; font-weight: 550; }
+    .setting-control { width: 260px; text-align: right; }
+    .setting-control input[type=text], .setting-control select, .setting-control input[type=password] { width: 100%; padding: 8px 10px; border: 1px solid #d9d9dd; border-radius: 8px; background: #fff; color: #1d1d1f; font: inherit; font-size: 13px; }
+    .toggle-switch { position: relative; display: inline-block; width: 46px; height: 26px; }
+    .toggle-switch input { width: 0; height: 0; opacity: 0; }
+    .toggle-slider { position: absolute; inset: 0; border-radius: 26px; background: #c6c6c8; cursor: pointer; }
+    .toggle-slider::before { position: absolute; bottom: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.12); content: ''; transition: transform .2s ease; }
+    .toggle-switch input:checked + .toggle-slider { background: #34c759; }
+    .toggle-switch input:checked + .toggle-slider::before { transform: translateX(20px); }
+    .hint { margin: 0; padding: 0 18px 12px; color: #777; font-size: 12px; }
+    .action-buttons { display: flex; justify-content: flex-end; gap: 10px; margin: 20px 0 28px; }
+    .action-btn, .section-add-btn { padding: 9px 16px; font-size: 13px; font-weight: 650; }
+    .btn-secondary, .section-add-btn { background: #e8e8ed; color: #222; }
+    .wifi-list { width: 100%; }
+    .wifi-item, .wifi-empty { padding: 12px 18px; border-bottom: 1px solid #f0f0f0; font-size: 13px; }
+    .wifi-item:last-child { border-bottom: 0; }
+    .wifi-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .wifi-ssid { font-weight: 550; }
+    .wifi-url { margin-top: 2px; color: #888; font-size: 11px; overflow-wrap: anywhere; }
+    .icon-btn { width: 30px; height: 30px; background: transparent; color: #888; }
+    .icon-btn:hover { background: #fdecec; color: #b42318; }
+    .wifi-form { display: none; border-top: 1px solid #f0f0f0; }
+    .wifi-form.show { display: block; }
+    .wifi-form-buttons { display: flex; gap: 8px; padding: 12px 18px 16px; }
+    .wifi-form-buttons button { flex: 1; padding: 9px; }
+    .toast { position: fixed; right: 24px; bottom: 24px; z-index: 10; padding: 10px 18px; border-radius: 999px; background: #1d1d1f; color: #fff; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s ease; }
+    .toast.show { opacity: 1; }
+    @media (max-width: 650px) {
+      .container { padding: 20px 12px 30px; }
+      .setting-item { align-items: flex-start; flex-direction: column; gap: 8px; }
+      .setting-control { width: 100%; text-align: left; }
+      .action-buttons { flex-direction: column; }
+      .action-btn { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header class="header"><h1 data-ru-text>Settings</h1></header>
+    <nav class="nav-links">
+      <a class="nav-btn" href="/" data-ru-text>Dashboard</a><a class="nav-btn" href="/files" data-ru-text>Files</a><a class="nav-btn" href="/epub" data-ru-text>Epub</a>
+      <a class="nav-btn" href="/tags">Tags</a><a class="nav-btn" href="/font-manager" data-ru-text>Fonts</a><a class="nav-btn" href="/export" data-ru-text>Bookmarks &amp; Annotations</a><a class="nav-btn active" href="/settings" data-ru-text>Settings</a>
+    </nav>
+    <div class="tabs" role="tablist">
+      <button class="tab-btn active" type="button" onclick="switchTab('system', this)" data-ru-text>System</button>
+      <button class="tab-btn" type="button" onclick="switchTab('reader', this)" data-ru-text>Reader</button>
+    </div>
+
+    <section id="system-tab" class="tab-content active">
+      <section class="settings-section">
+        <div class="section-header"><h2 data-ru-text>Display</h2></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Sleep Screen</span><div class="setting-control"><select id="sleepScreen"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Choose sleep image</span><div class="setting-control"><input id="sleepCustomBmp" type="text" placeholder="Filename or empty for random" autocomplete="off" data-ru-attrs="placeholder"></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Hide Battery %</span><div class="setting-control"><select id="hideBatteryPercentage"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Keyboard</span><div class="setting-control"><select id="keyboardLayout"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>System font</span><div class="setting-control"><select id="systemFontFamily"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Text size</span><div class="setting-control"><select id="systemTextSize"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Hide title for thumbnails</span><div class="setting-control"><label class="toggle-switch"><input id="hideThumbnailTitles" type="checkbox"><span class="toggle-slider"></span></label></div></div>
+      </section>
+
+      <section id="clockSettingsSection" class="settings-section">
+        <div class="section-header"><h2 data-ru-text>Clock</h2></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Face</span><div class="setting-control"><select id="sleepClockStyle"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Format</span><div class="setting-control"><select id="sleepClockTimeFormat"></select></div></div>
+      </section>
+
+      <section class="settings-section">
+        <div class="section-header"><h2 data-ru-text>Image</h2></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Cover Mode</span><div class="setting-control"><select id="sleepScreenCoverMode"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Cover Filter</span><div class="setting-control"><select id="sleepScreenCoverFilter"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Sleep Image Quality</span><div class="setting-control"><select id="sleepImageQuality"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Thumbnail corners</span><div class="setting-control"><select id="bitmapRoundedCorners"></select></div></div>
+      </section>
+
+      <section class="settings-section">
+        <div class="section-header"><h2 data-ru-text>Device</h2></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Time to Sleep</span><div class="setting-control"><select id="sleepTimeout"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Boot Mode</span><div class="setting-control"><select id="bootSetting"></select></div></div>
+        <div id="flickPageTurnSetting" class="setting-item"><span class="setting-label" data-ru-text>Flick page turn</span><div class="setting-control"><select id="shakePageTurn"></select></div></div>
+        <div id="flickSensitivitySetting" class="setting-item"><span class="setting-label" data-ru-text>Flick sensitivity</span><div class="setting-control"><select id="shakePageTurnSensitivity"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Power Button</span><div class="setting-control"><select id="shortPwrBtn"></select></div></div>
+      </section>
+
+      <section class="settings-section">
+        <div class="section-header"><h2 data-ru-text>Web services</h2></div>
+        <p class="hint" data-ru-text>These connection tools are available in the web interface and are not duplicate device settings.</p>
+        <div class="setting-item"><span class="setting-label" data-ru-text>WiFi networks</span><div class="setting-control"><button class="section-add-btn" type="button" onclick="showAddWifiForm()" data-ru-text>+ Add network</button></div></div>
+        <div id="wifiList" class="wifi-list"><div class="wifi-empty" data-ru-text>Loading…</div></div>
+        <div id="addWifiForm" class="wifi-form">
+          <div class="setting-item"><span class="setting-label" data-ru-text>Network name</span><div class="setting-control"><input id="newWifiSSID" type="text" placeholder="SSID" autocomplete="off"></div></div>
+          <div class="setting-item"><span class="setting-label" data-ru-text>Password</span><div class="setting-control"><input id="newWifiPassword" type="password" placeholder="Password" data-ru-attrs="placeholder"></div></div>
+          <div class="wifi-form-buttons"><button class="btn-primary" type="button" onclick="saveWifiNetwork()" data-ru-text>Save</button><button class="btn-secondary" type="button" onclick="hideAddWifiForm()" data-ru-text>Cancel</button></div>
+        </div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>OPDS servers</span><div class="setting-control"><button class="section-add-btn" type="button" onclick="showAddOpdsForm()" data-ru-text>+ Add server</button></div></div>
+        <div id="opdsList" class="wifi-list"><div class="wifi-empty" data-ru-text>Loading…</div></div>
+        <div id="addOpdsForm" class="wifi-form">
+          <div class="setting-item"><span class="setting-label" data-ru-text>Server name</span><div class="setting-control"><input id="newOpdsName" type="text" placeholder="Name" data-ru-attrs="placeholder"></div></div>
+          <div class="setting-item"><span class="setting-label" data-ru-text>Server URL</span><div class="setting-control"><input id="newOpdsUrl" type="text" placeholder="http://192.168.1.100/opds"></div></div>
+          <div class="setting-item"><span class="setting-label" data-ru-text>Username</span><div class="setting-control"><input id="newOpdsUsername" type="text" placeholder="Optional" data-ru-attrs="placeholder"></div></div>
+          <div class="setting-item"><span class="setting-label" data-ru-text>Password</span><div class="setting-control"><input id="newOpdsPassword" type="password" placeholder="Optional" data-ru-attrs="placeholder"></div></div>
+          <div class="wifi-form-buttons"><button class="btn-primary" type="button" onclick="saveOpdsServer()" data-ru-text>Save</button><button class="btn-secondary" type="button" onclick="hideAddOpdsForm()" data-ru-text>Cancel</button></div>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <div class="section-header"><h2>Читательский билет</h2></div>
+        <p>Откройте «Читательский билет» на читалке, чтобы подключить свой билет или синхронизировать чтение.</p>
+      </section>
+    </section>
+
+    <section id="reader-tab" class="tab-content">
+      <section class="settings-section">
+        <div class="section-header"><h2 data-ru-text>Reader settings</h2></div>
+        <p class="hint" data-ru-text>These are the same reader-wide settings shown in the device Reader panel. Book presets and button mappings stay in their dedicated device editors.</p>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Text Anti-Aliasing</span><div class="setting-control"><label class="toggle-switch"><input id="textAntiAliasing" type="checkbox"><span class="toggle-slider"></span></label></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Refresh Frequency</span><div class="setting-control"><select id="refreshFrequency"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Page Auto Turn</span><div class="setting-control"><select id="pageAutoTurnSeconds"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Image Quality</span><div class="setting-control"><select id="readerImageGrayscale"></select></div></div>
+        <div class="setting-item"><span class="setting-label" data-ru-text>Daily Reading Goal</span><div class="setting-control"><select id="dailyReadingGoalMinutes"></select></div></div>
+      </section>
+    </section>
+
+    <div class="action-buttons"><button class="action-btn btn-secondary" type="button" onclick="location.reload()" data-ru-text>Reset</button><button class="action-btn btn-primary" type="button" onclick="saveAllSettings()" data-ru-text>Save All</button></div>
+  </main>
+  <div id="toast" class="toast"></div>
+  <script>
+    let settingsData = {};
+    let pendingChanges = {};
+    let wifiNetworks = [];
+    const enumOptions = {
+      sleepScreen: {labels: [PolkaWeb.t("Dark"), PolkaWeb.t("Light"), PolkaWeb.t("Custom"), PolkaWeb.t("Recent Book"), PolkaWeb.t("Transparent Cover"), PolkaWeb.t("None"), PolkaWeb.t("Widget")], values: [0, 1, 2, 3, 4, 5, 7]},
+      hideBatteryPercentage: {labels: [PolkaWeb.t("Never"), PolkaWeb.t("In Reader"), PolkaWeb.t("Always")]},
+      keyboardLayout: {labels: ['QWERTY', PolkaWeb.t("Numpad")]},
+      systemTextSize: {labels: [PolkaWeb.t("Small"), PolkaWeb.t("Medium"), PolkaWeb.t("Large")]},
+      sleepClockStyle: {labels: [PolkaWeb.t("Stacked"), PolkaWeb.t("Centered"), PolkaWeb.t("Card"), PolkaWeb.t("Days")]},
+      sleepClockTimeFormat: {labels: [PolkaWeb.t("12 hour"), PolkaWeb.t("24 hour")]},
+      sleepScreenCoverMode: {labels: [PolkaWeb.t("Fill"), PolkaWeb.t("Crop")]},
+      sleepScreenCoverFilter: {labels: [PolkaWeb.t("None"), PolkaWeb.t("Contrast"), PolkaWeb.t("Inverted")]},
+      sleepImageQuality: {labels: [PolkaWeb.t("Low"), PolkaWeb.t("Medium"), PolkaWeb.t("High")]},
+      bitmapRoundedCorners: {labels: [PolkaWeb.t("Square"), PolkaWeb.t("Rounded"), PolkaWeb.t("Subtle")]},
+      sleepTimeout: {labels: [PolkaWeb.t("1 min"), PolkaWeb.t("5 min"), PolkaWeb.t("10 min"), PolkaWeb.t("15 min"), PolkaWeb.t("30 min"), PolkaWeb.t("Never")]},
+      bootSetting: {labels: [PolkaWeb.t("Recent Book"), PolkaWeb.t("Home Page")]},
+      shakePageTurn: {labels: [PolkaWeb.t("Off"), PolkaWeb.t("Normal"), PolkaWeb.t("Inverted")]},
+      shakePageTurnSensitivity: {labels: [PolkaWeb.t("Low"), PolkaWeb.t("Normal"), PolkaWeb.t("High")]},
+      shortPwrBtn: {labels: [PolkaWeb.t("Sleep"), PolkaWeb.t("Refresh")], values: [1, 2]},
+      refreshFrequency: {labels: [PolkaWeb.t("1 page"), PolkaWeb.t("5 pages"), PolkaWeb.t("10 pages"), PolkaWeb.t("15 pages"), PolkaWeb.t("30 pages"), PolkaWeb.t("Off")]},
+      readerImageGrayscale: {labels: [PolkaWeb.t("Low"), PolkaWeb.t("Medium"), PolkaWeb.t("High")]}
+    };
+    const boolFields = ['hideThumbnailTitles', 'textAntiAliasing'];
+
+    function switchTab(name, button) {
+      document.querySelectorAll('.tab-content').forEach(tab => tab.classList.toggle('active', tab.id === name + '-tab'));
+      document.querySelectorAll('.tab-btn').forEach(tab => tab.classList.remove('active'));
+      button.classList.add('active');
+    }
+    function showToast(message, error = false) {
+      const toast = document.getElementById('toast');
+      toast.textContent = message;
+      toast.style.background = error ? '#b42318' : '#1d1d1f';
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+    function markChanged(control) {
+      const row = control.closest('.setting-item');
+      if (row) row.style.background = 'rgba(255,149,0,.08)';
+    }
+    function populateSelect(id, labels, values = null) {
+      const select = document.getElementById(id);
+      if (!select || settingsData[id] === undefined) return;
+      select.innerHTML = '';
+      const actualValues = values || labels.map((_, index) => index);
+      labels.forEach((label, index) => {
+        const option = document.createElement('option');
+        option.value = actualValues[index];
+        option.textContent = label;
+        option.selected = Number(settingsData[id]) === Number(actualValues[index]);
+        select.appendChild(option);
+      });
+      select.onchange = () => { pendingChanges[id] = Number(select.value); markChanged(select); };
+    }
+    function populateRange(id, values, label) {
+      const select = document.getElementById(id);
+      if (!select || settingsData[id] === undefined) return;
+      select.innerHTML = '';
+      values.forEach(value => {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = label(value);
+        option.selected = Number(settingsData[id]) === value;
+        select.appendChild(option);
+      });
+      select.onchange = () => { pendingChanges[id] = Number(select.value); markChanged(select); };
+    }
+    function populateSettings() {
+      Object.entries(enumOptions).forEach(([id, config]) => populateSelect(id, config.labels, config.values));
+      if (Array.isArray(settingsData.systemFontFamilyOptions)) {
+        populateSelect('systemFontFamily', settingsData.systemFontFamilyOptions.map(option => option.value === 0 ? PolkaWeb.t(option.label) : option.label),
+          settingsData.systemFontFamilyOptions.map(option => option.value));
+      }
+      populateRange('pageAutoTurnSeconds', Array.from({length: 19}, (_, index) => index * 10), value => value ? value + PolkaWeb.t(" sec") : PolkaWeb.t("Off"));
+      populateRange('dailyReadingGoalMinutes', [0, ...Array.from({length: 24}, (_, index) => (index + 1) * 5)], value => value ? value + PolkaWeb.t(" min") : PolkaWeb.t("Off"));
+      boolFields.forEach(id => {
+        const input = document.getElementById(id);
+        if (!input || settingsData[id] === undefined) return;
+        input.checked = Number(settingsData[id]) !== 0;
+        input.onchange = () => { pendingChanges[id] = input.checked ? 1 : 0; markChanged(input); };
+      });
+      const sleepCustomBmp = document.getElementById('sleepCustomBmp');
+      sleepCustomBmp.value = settingsData.sleepCustomBmp || '';
+      sleepCustomBmp.oninput = () => { pendingChanges.sleepCustomBmp = sleepCustomBmp.value; markChanged(sleepCustomBmp); };
+      const flickAvailable = settingsData.flickPageTurnAvailable === true || Number(settingsData.flickPageTurnAvailable) === 1;
+      document.getElementById('flickPageTurnSetting').hidden = !flickAvailable;
+      document.getElementById('flickSensitivitySetting').hidden = !flickAvailable;
+      document.getElementById('clockSettingsSection').hidden = !settingsData.clockAvailable;
+    }
+    async function loadSettings() {
+      try {
+        const response = await fetch('/api/settings');
+        settingsData = await response.json();
+        populateSettings();
+        await Promise.all([loadWifiNetworks(), loadOpdsServers()]);
+      } catch (error) { showToast(PolkaWeb.t("Failed to load settings"), true); }
+    }
+    async function saveSetting(key, value) {
+      try {
+        const response = await fetch('/api/settings', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({[key]: value})});
+        if (!response.ok) return false;
+        settingsData[key] = value;
+        const control = document.getElementById(key);
+        if (control) control.closest('.setting-item').style.background = '';
+        return true;
+      } catch (_) { return false; }
+    }
+    async function saveAllSettings() {
+      const changes = Object.entries(pendingChanges);
+      let saved = 0;
+      for (const [key, value] of changes) if (await saveSetting(key, value)) saved++;
+      if (saved === changes.length) { pendingChanges = {}; showToast(PolkaWeb.t("Saved ") + saved + PolkaWeb.t(" setting(s)")); }
+      else showToast(PolkaWeb.t("Saved ") + saved + '/' + changes.length + PolkaWeb.t(" settings"), true);
+    }
+    function renderWifiList() {
+      const list = document.getElementById('wifiList');
+      list.innerHTML = wifiNetworks.length ? wifiNetworks.map(network => '<div class="wifi-item"><div class="wifi-row"><span class="wifi-ssid">' + escapeHtml(network.ssid) + ("</span><button class=\"icon-btn\" type=\"button\" aria-label=\"" + PolkaWeb.t("Remove") + "\" onclick=\"removeWifiNetwork('") + escapeHtml(network.ssid).replace(/'/g, "\\'") + '\')">×</button></div></div>').join('') : ("<div class=\"wifi-empty\">" + PolkaWeb.t("No saved networks") + "</div>");
+    }
+    function escapeHtml(value) { return String(value || '').replace(/[&<>]/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[character])); }
+    async function loadWifiNetworks() { try { const response = await fetch('/api/wifi'); wifiNetworks = await response.json(); renderWifiList(); } catch (_) { renderWifiList(); } }
+    function showAddWifiForm() { document.getElementById('addWifiForm').classList.add('show'); }
+    function hideAddWifiForm() { document.getElementById('addWifiForm').classList.remove('show'); document.getElementById('newWifiSSID').value = ''; document.getElementById('newWifiPassword').value = ''; }
+    async function saveWifiNetwork() { const ssid = document.getElementById('newWifiSSID').value.trim(); if (!ssid) return showToast(PolkaWeb.t("Enter network name"), true); const response = await fetch('/api/wifi', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ssid, password: document.getElementById('newWifiPassword').value})}); if (!response.ok) return showToast(PolkaWeb.t("Failed to save network"), true); hideAddWifiForm(); await loadWifiNetworks(); showToast(PolkaWeb.t("Saved ") + ssid); }
+    async function removeWifiNetwork(ssid) { if (!confirm(PolkaWeb.t("Remove \"") + ssid + PolkaWeb.t("\"?"))) return; const response = await fetch('/api/wifi/' + encodeURIComponent(ssid), {method: 'DELETE'}); if (response.ok) { await loadWifiNetworks(); showToast(PolkaWeb.t("Removed ") + ssid); } else showToast(PolkaWeb.t("Failed to remove network"), true); }
+    async function loadOpdsServers() { try { const response = await fetch('/api/opds'); renderOpdsList(await response.json()); } catch (_) { renderOpdsList([]); } }
+    function renderOpdsList(servers) { document.getElementById('opdsList').innerHTML = servers.length ? servers.map(server => '<div class="wifi-item"><div class="wifi-row"><div><div class="wifi-ssid">' + escapeHtml(server.name) + '</div><div class="wifi-url">' + escapeHtml(server.url) + ("</div></div><button class=\"icon-btn\" type=\"button\" aria-label=\"" + PolkaWeb.t("Remove") + "\" onclick=\"removeOpdsServer('") + escapeHtml(server.name).replace(/'/g, "\\'") + '\')">×</button></div></div>').join('') : ("<div class=\"wifi-empty\">" + PolkaWeb.t("No saved servers") + "</div>"); }
+    function showAddOpdsForm() { document.getElementById('addOpdsForm').classList.add('show'); }
+    function hideAddOpdsForm() { document.getElementById('addOpdsForm').classList.remove('show'); }
+    async function saveOpdsServer() { const name = document.getElementById('newOpdsName').value.trim(); const url = document.getElementById('newOpdsUrl').value.trim(); if (!name || !url) return showToast(PolkaWeb.t("Enter server name and URL"), true); const body = {name, url, username: document.getElementById('newOpdsUsername').value, password: document.getElementById('newOpdsPassword').value}; const response = await fetch('/api/opds', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}); if (!response.ok) return showToast(PolkaWeb.t("Failed to save server"), true); hideAddOpdsForm(); await loadOpdsServers(); showToast(PolkaWeb.t("Saved ") + name); }
+    async function removeOpdsServer(name) { if (!confirm(PolkaWeb.t("Remove \"") + name + PolkaWeb.t("\"?"))) return; const response = await fetch('/api/opds/' + encodeURIComponent(name), {method: 'DELETE'}); if (response.ok) { await loadOpdsServers(); showToast(PolkaWeb.t("Removed ") + name); } else showToast(PolkaWeb.t("Failed to remove server"), true); }
+    loadSettings();
+  </script>
+</body>
+</html>

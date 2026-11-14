@@ -1,0 +1,171 @@
+#pragma once
+
+#include <cstdint>
+
+namespace HomeTheme {
+
+enum class Layout : uint8_t {
+  Classic = 0,
+  OneByTwo = 1,
+  TwoByTwo = 2,
+  OneByOne = 3,
+  OneByThree = 4,
+  HalfTop = 5,
+  HalfMiddle = 6,
+  HalfBottom = 7,
+};
+
+enum class Widget : uint8_t {
+  Empty = 0,
+  Carousel = 1,
+  Shortcuts = 2,
+  Clock = 3,
+  Recent = 4,
+  Temperature = 5,
+  Calendar = 6,
+  ListShortcuts = 7,
+  Humidity = 8,
+  TodaysReading = 9,
+  Favorites = 10,
+  Heatmap = 11,
+  Library = 12,
+  Description = 13,
+  RecentGrid = 14,
+  Flow = 15,
+  VerticalBookshelf = 16,
+  Statistics = 17,
+  Streaks = 18,
+};
+
+enum class HeatmapView : uint8_t {
+  Daily = 0,
+  Weekly = 1,
+  Monthly = 2,
+};
+
+enum class CarouselStyle : uint8_t {
+  Centered = 0,
+  Left = 1,
+  Right = 2,
+};
+
+enum class CarouselLabelColor : uint8_t {
+  Black = 0,
+  Gray = 1,
+};
+
+enum class CarouselShadowStyle : uint8_t {
+  None = 0,
+  Black = 1,
+  Gray = 2,
+};
+
+enum class Border : uint8_t {
+  None = 0,
+  Subtle = 1,
+  Normal = 2,
+  Thick = 3,
+};
+
+struct Theme {
+  char name[32];
+  Layout layout;
+  Widget widgets[4];
+  Border borders[4];
+  uint8_t backgrounds[4];
+  CarouselStyle carouselStyles[4];
+  uint8_t carouselLabels[4];
+  CarouselLabelColor carouselLabelColors[4];
+  CarouselShadowStyle carouselShadowStyles[4];
+  uint8_t descriptionTitles[4];
+  uint8_t descriptionAuthors[4];
+  uint8_t descriptionProgress[4];
+  uint8_t descriptionRatings[4];
+  uint8_t recentTitles[4];
+  uint8_t recentAuthors[4];
+  uint8_t recentProgress[4];
+  uint8_t recentRatings[4];
+  uint8_t carouselProgress[4];
+  uint8_t carouselFullHeight[4];
+  uint8_t statisticsSummary[4];
+  uint8_t streakCompact[4];
+  HeatmapView heatmapViews[4];
+  char libraryFolders[4][3][128];
+};
+
+void load();
+bool save();
+
+int count();
+const Theme& at(int index);
+const Theme& sleep();
+int sleepCount();
+const Theme& sleepAt(int index);
+int sleepActiveIndex();
+void activateSleep(int index);
+int activeIndex();
+const Theme& active();
+void activate(int index);
+int add(Layout layout, const Widget* widgets, const Border* borders, const uint8_t* backgrounds,
+        const CarouselStyle* carouselStyles, const uint8_t* carouselLabels, const CarouselLabelColor* carouselLabelColors,
+        const CarouselShadowStyle* carouselShadowStyles, const HeatmapView* heatmapViews,
+        const uint8_t* descriptionTitles, const uint8_t* descriptionAuthors, const uint8_t* descriptionProgress,
+        const uint8_t* descriptionRatings,
+        const uint8_t* recentTitles, const uint8_t* recentAuthors, const uint8_t* recentProgress,
+        const uint8_t* recentRatings, const uint8_t* carouselProgress, const uint8_t* carouselFullHeight,
+        const uint8_t* statisticsSummary,
+        const char (*libraryFolders)[3][128],
+        int slotCount);
+void update(int index, Layout layout, const Widget* widgets, const Border* borders, const uint8_t* backgrounds,
+            const CarouselStyle* carouselStyles, const uint8_t* carouselLabels,
+            const CarouselLabelColor* carouselLabelColors, const CarouselShadowStyle* carouselShadowStyles,
+            const HeatmapView* heatmapViews, const uint8_t* descriptionTitles, const uint8_t* descriptionAuthors,
+            const uint8_t* descriptionProgress, const uint8_t* descriptionRatings,
+            const uint8_t* recentTitles, const uint8_t* recentAuthors,
+            const uint8_t* recentProgress, const uint8_t* recentRatings, const uint8_t* carouselProgress,
+            const uint8_t* carouselFullHeight,
+            const uint8_t* statisticsSummary,
+            const char (*libraryFolders)[3][128], int slotCount);
+void updateSleep(Layout layout, const Widget* widgets, const Border* borders, const uint8_t* backgrounds,
+                 const CarouselStyle* carouselStyles, const uint8_t* carouselLabels,
+                 const CarouselLabelColor* carouselLabelColors, const CarouselShadowStyle* carouselShadowStyles,
+                 const HeatmapView* heatmapViews, const uint8_t* descriptionTitles, const uint8_t* descriptionAuthors,
+                 const uint8_t* descriptionProgress, const uint8_t* descriptionRatings,
+                 const uint8_t* recentTitles, const uint8_t* recentAuthors,
+                 const uint8_t* recentProgress, const uint8_t* recentRatings, const uint8_t* carouselProgress,
+                 const uint8_t* carouselFullHeight,
+                 const uint8_t* statisticsSummary,
+                 const char (*libraryFolders)[3][128], int slotCount);
+int addSleep(Layout layout, const Widget* widgets, const Border* borders, const uint8_t* backgrounds,
+             const CarouselStyle* carouselStyles, const uint8_t* carouselLabels,
+             const CarouselLabelColor* carouselLabelColors, const CarouselShadowStyle* carouselShadowStyles,
+             const HeatmapView* heatmapViews, const uint8_t* descriptionTitles, const uint8_t* descriptionAuthors,
+             const uint8_t* descriptionProgress, const uint8_t* descriptionRatings,
+             const uint8_t* recentTitles, const uint8_t* recentAuthors, const uint8_t* recentProgress,
+             const uint8_t* recentRatings, const uint8_t* carouselProgress, const uint8_t* carouselFullHeight,
+             const uint8_t* statisticsSummary, const char (*libraryFolders)[3][128], int slotCount);
+void updateSleepAt(int index, Layout layout, const Widget* widgets, const Border* borders,
+                   const uint8_t* backgrounds, const CarouselStyle* carouselStyles, const uint8_t* carouselLabels,
+                   const CarouselLabelColor* carouselLabelColors, const CarouselShadowStyle* carouselShadowStyles,
+                   const HeatmapView* heatmapViews, const uint8_t* descriptionTitles,
+                   const uint8_t* descriptionAuthors, const uint8_t* descriptionProgress,
+                   const uint8_t* descriptionRatings, const uint8_t* recentTitles, const uint8_t* recentAuthors,
+                   const uint8_t* recentProgress, const uint8_t* recentRatings, const uint8_t* carouselProgress,
+                   const uint8_t* carouselFullHeight, const uint8_t* statisticsSummary,
+                   const char (*libraryFolders)[3][128], int slotCount);
+void updateStreakCompact(int index, bool sleepMode, const uint8_t* values);
+bool removeSleep(int index);
+bool remove(int index);
+bool rename(int index, const char* name);
+bool renameSleep(int index, const char* name);
+
+const char* layoutLabel(Layout layout);
+const char* widgetLabel(Widget widget);
+const char* carouselStyleLabel(CarouselStyle style);
+const char* carouselLabelColorLabel(CarouselLabelColor color);
+const char* carouselShadowStyleLabel(CarouselShadowStyle style);
+CarouselStyle defaultCarouselStyle(Widget widget);
+const char* heatmapViewLabel(HeatmapView view);
+int slotCount(Layout layout);
+
+}

@@ -1,0 +1,895 @@
+const SYSTEM_FOLDERS = ["fonts", "sleep"];
+let epubViewMode="grid",epubSearchText="";
+try{epubViewMode=localStorage.getItem("inxEpubViewMode")||"grid"}catch(e){}
+function updateEpubViewControls(){const e=document.getElementById("inx-list-view-btn"),t=document.getElementById("inx-grid-view-btn");e&&e.classList.toggle("active",epubViewMode==="list"),t&&t.classList.toggle("active",epubViewMode==="grid")}
+function setEpubViewMode(e){epubViewMode=e==="list"?"list":"grid";try{localStorage.setItem("inxEpubViewMode",epubViewMode)}catch(t){}updateEpubViewControls();hydrate()}
+let currentPath="/",generatePackagedThumbnail=!1,jszipLoadPromise=null;function loadJsZip(){return"undefined"!=typeof JSZip?Promise.resolve():(jszipLoadPromise||(jszipLoadPromise=new Promise(function(e,t){var o=document.createElement("script");o.src="/js/jszip.min.js";o.async=!0;o.onload=function(){"undefined"!=typeof JSZip?e():(jszipLoadPromise=null,t(new Error(PolkaWeb.t("JSZip init failed"))))};o.onerror=function(){jszipLoadPromise=null,t(new Error(PolkaWeb.t("JSZip load failed")))};document.head.appendChild(o)})),jszipLoadPromise)}const epubThumbCheckbox=document.getElementById("epubGeneratePackagedThumbnailCheckbox");function isPackagedDeviceThumbnailPath(e){return typeof e=="string"&&e.replace(/\\/g,"/").toLowerCase()=="meta-inf/thumbnail.jpg"}function updateToggleUI(){epubThumbCheckbox&&(epubThumbCheckbox.checked=generatePackagedThumbnail);const e=document.getElementById("optimizerSummaryBanner");if(e){const t=PolkaWeb.t("Preserve formats: JPEG/JPG resized and re-encoded in place to max 480×800 at JPEG quality 100%; PNG and others unchanged."),o=generatePackagedThumbnail?PolkaWeb.t(" Embeds META-INF/thumbnail.jpg from a cover-like image for fast imports."):PolkaWeb.t(" Omits packaged thumbnail; reader builds thumb.bmp from cover on device.");e.textContent=t+o}}function toggleEpubGeneratePackagedThumbnail(){generatePackagedThumbnail=epubThumbCheckbox?epubThumbCheckbox.checked:!generatePackagedThumbnail,localStorage.setItem("epubGeneratePackagedThumbnail",generatePackagedThumbnail),updateToggleUI(),addModalLog("modalLog",generatePackagedThumbnail?PolkaWeb.t("Device thumbnail: will embed META-INF/thumbnail.jpg on import."):PolkaWeb.t("Device thumbnail: will not embed (and strips it if present when re-importing)."),"success")}function addModalLog(e,t,o="info"){const a=document.getElementById(e);if(a){e=(new Date).toLocaleTimeString();const n=document.createElement("div");n.className=o,n.innerHTML=`[${e}] ${t}`,a.appendChild(n),n.scrollIntoView({behavior:"smooth",block:"nearest"})}}function clearModalLog(e){const t=document.getElementById(e);t&&(t.innerHTML=("<div class=\"info\">" + PolkaWeb.t("Ready") + "</div>"))}function isCoverImage(e){var t=e.toLowerCase();for(const o of[/cover/i,/titlepage/i,/front[-_]?cover/i,/thumbnail/i,/\/cover\//i,/\/images\/cover/i,/\/img\/cover/i,/\/metadata\/cover/i,/^cover\./i,/^title\./i])if(o.test(t))return!0;return!1}async function resizeJpegInPlace(blob,path,opts){
+opts=opts||{};const maxW=void 0!==opts.maxW?opts.maxW:480,maxH=void 0!==opts.maxH?opts.maxH:800,quality=void 0!==opts.quality?opts.quality:1;const ab=await blob.arrayBuffer(),typed=new Blob([ab],{type:"image/jpeg"});let sw,sh,drawSrc;try{if(typeof createImageBitmap=="function"){drawSrc=await createImageBitmap(typed);sw=drawSrc.width;sh=drawSrc.height}else throw 0}catch(_){await new Promise((ok,err)=>{const I=new Image,u=URL.createObjectURL(typed);I.onload=()=>{URL.revokeObjectURL(u);drawSrc=I;sw=I.width;sh=I.height;ok()};I.onerror=()=>{URL.revokeObjectURL(u);err(new Error(PolkaWeb.t("Failed to load image: ")+path))};I.src=u})}
+let tw=sw,th=sh;const needsResize=maxW<sw||maxH<sh;if(needsResize){const scale=Math.min(maxW/sw,maxH/sh);tw=Math.max(1,Math.floor(sw*scale));th=Math.max(1,Math.floor(sh*scale))}
+const U=document.createElement("canvas");U.width=tw;U.height=th;const x=U.getContext("2d");x.imageSmoothingEnabled=!0;x.imageSmoothingQuality="high";x.drawImage(drawSrc,0,0,tw,th);
+const outBlob=await new Promise((ok,err)=>U.toBlob(b=>b?ok(b):err(new Error(PolkaWeb.t("JPEG encode failed for ")+path)),"image/jpeg",quality));
+try{drawSrc.close&&drawSrc.close()}catch(_){ }
+return{blob:outBlob,oldPath:path,newPath:path,originalSize:blob.size,newSize:outBlob.size,width:tw,height:th,resized:needsResize};}
+
+function dirnameOfZipPath(path){const p=String(path||"").replace(/\\/g,"/");const i=p.lastIndexOf("/");return i>=0?p.slice(0,i):""}
+function basenameOfZipPath(path){const p=String(path||"").replace(/\\/g,"/");const i=p.lastIndexOf("/");return i>=0?p.slice(i+1):p}
+function normalizeZipPath(path){const out=[];String(path||"").replace(/\\/g,"/").split("/").forEach(part=>{if(!part||part===".")return;if(part==="..")out.pop();else out.push(part)});return out.join("/")}
+function relativeZipPath(fromFile,toFile){const from=dirnameOfZipPath(fromFile).split("/").filter(Boolean),to=String(toFile||"").replace(/\\/g,"/").split("/").filter(Boolean);while(from.length&&to.length&&from[0]===to[0])from.shift(),to.shift();return from.map(()=>"..").concat(to).join("/")||basenameOfZipPath(toFile)}
+function uniqueZipPath(zip,path){if(!zip.files[path])return path;const dot=path.lastIndexOf("."),base=dot>=0?path.slice(0,dot):path,ext=dot>=0?path.slice(dot):"";let n=1,p;do{p=base+"-"+n+ext;n++}while(zip.files[p]);return p}
+function replaceAllLiteral(text,from,to){return String(text).split(from).join(to)}
+async function rasterBlobToJpeg(blob,path,maxW,maxH,quality){maxW=void 0!==maxW?maxW:0,maxH=void 0!==maxH?maxH:0,quality=void 0!==quality?quality:1;const typed=new Blob([await blob.arrayBuffer()],{type:blob.type&&blob.type.startsWith("image/")?blob.type:"image/gif"});let sw,sh,drawSrc;try{if(typeof createImageBitmap=="function"){drawSrc=await createImageBitmap(typed),sw=drawSrc.width,sh=drawSrc.height}else throw 0}catch(_){await new Promise((ok,err)=>{const I=new Image,u=URL.createObjectURL(typed);I.onload=()=>{URL.revokeObjectURL(u),drawSrc=I,sw=I.width,sh=I.height,ok()},I.onerror=()=>{URL.revokeObjectURL(u),err(new Error(PolkaWeb.t("Failed to decode raster image: ")+path))},I.src=u})}let tw=sw,th=sh;if(maxW>0&&maxH>0&&(maxW<sw||maxH<sh)){const sc=Math.min(maxW/sw,maxH/sh);tw=Math.max(1,Math.floor(sw*sc)),th=Math.max(1,Math.floor(sh*sc))}const U=document.createElement("canvas");U.width=tw,U.height=th;const x=U.getContext("2d");x.fillStyle="#fff",x.fillRect(0,0,tw,th),x.imageSmoothingEnabled=!0,x.imageSmoothingQuality="high",x.drawImage(drawSrc,0,0,tw,th);const outBlob=await new Promise((ok,err)=>U.toBlob(b=>b?ok(b):err(new Error(PolkaWeb.t("JPEG encode failed for ")+path)),"image/jpeg",quality));try{drawSrc.close&&drawSrc.close()}catch(_){}return{blob:outBlob,width:tw,height:th,originalSize:blob.size,newSize:outBlob.size}}
+async function rewriteGifReferences(zip,conversions){if(!conversions.length)return 0;const textRegex=/\.(xhtml|html?|xml|opf|ncx|css|svg)$/i;let touched=0;for(const[path,entry]of Object.entries(zip.files)){if(entry.dir||!textRegex.test(path))continue;let text;try{text=await entry.async("string")}catch(_){continue}let next=text;for(const c of conversions){const oldBase=basenameOfZipPath(c.oldPath),newBase=basenameOfZipPath(c.newPath),relOld=relativeZipPath(path,c.oldPath),relNew=relativeZipPath(path,c.newPath);const variants=[[c.oldPath,c.newPath],[relOld,relNew],[oldBase,newBase],[encodeURI(c.oldPath),encodeURI(c.newPath)],[encodeURI(relOld),encodeURI(relNew)],[encodeURI(oldBase),encodeURI(newBase)]];for(const[vOld,vNew]of variants)if(vOld&&vOld!==vNew)next=replaceAllLiteral(next,vOld,vNew)}if(next!==text){zip.file(path,next);touched++}}return touched}
+async function convertGifImagesToJpeg(zip){const gifs=[];for(const[path,entry]of Object.entries(zip.files))if(!entry.dir&&/\.gif$/i.test(path))gifs.push({path,entry});if(!gifs.length)return 0;addModalLog("modalLog",PolkaWeb.t("GIF candidates ")+gifs.length+PolkaWeb.t("; converting to JPEG for device support."),"info");const conversions=[];for(let i=0;i<gifs.length;i++){const{path,entry}=gifs[i];try{const jpgPath=uniqueZipPath(zip,path.replace(/\.gif$/i,".jpg"));const converted=await rasterBlobToJpeg(await entry.async("blob"),path,0,0,1);zip.file(jpgPath,converted.blob);zip.remove(path);conversions.push({oldPath:path,newPath:jpgPath});addModalLog("modalLog",PolkaWeb.t("Converted GIF ")+basenameOfZipPath(path)+" -> "+basenameOfZipPath(jpgPath)+" ("+converted.width+"x"+converted.height+", "+(converted.originalSize/1024).toFixed(1)+" -> "+(converted.newSize/1024).toFixed(1)+PolkaWeb.t(" KiB)."),"success")}catch(e){addModalLog("modalLog",PolkaWeb.t("GIF conversion failed on ")+path+": "+PolkaWeb.t(e.message),"error")}}const touched=await rewriteGifReferences(zip,conversions);if(conversions.length)addModalLog("modalLog",PolkaWeb.t("Updated GIF references in ")+touched+PolkaWeb.t(" EPUB text file(s)."),"success");return conversions.length}
+
+async function rasterBlobToDeviceThumbnailJpeg(blob,maxW,maxH,quality){maxW=void 0!==maxW?maxW:225,maxH=void 0!==maxH?maxH:340,quality=void 0!==quality?quality:.88;const ab=await blob.arrayBuffer(),ext=(blob.type&&blob.type.startsWith("image/")?blob.type:null)||"image/jpeg",typed=new Blob([ab],{type:ext});let sw,sh,drawSrc;try{if(typeof createImageBitmap=="function"){drawSrc=await createImageBitmap(typed),sw=drawSrc.width,sh=drawSrc.height}else throw 0}catch(_){await new Promise((ok,err)=>{const I=new Image,u=URL.createObjectURL(typed);I.onload=()=>{URL.revokeObjectURL(u),drawSrc=I,sw=I.width,sh=I.height,ok()},I.onerror=()=>{URL.revokeObjectURL(u),err(new Error(PolkaWeb.t("thumb decode")))},I.src=u})}let tw=sw,th=sh;const nr=maxW<sw||maxH<sh;if(nr){const sc=Math.min(maxW/sw,maxH/sh);tw=Math.max(1,Math.floor(sw*sc)),th=Math.max(1,Math.floor(sh*sc))}const U=document.createElement("canvas");U.width=tw,U.height=th;const x=U.getContext("2d");x.imageSmoothingEnabled=!0,x.imageSmoothingQuality="high",x.drawImage(drawSrc,0,0,tw,th);const outBlob=await new Promise((ok,err)=>U.toBlob(e=>e?ok(e):err(new Error(PolkaWeb.t("JPEG encode failed"))),"image/jpeg",quality));try{drawSrc.close&&drawSrc.close()}catch(_){}return outBlob}async function applyPackagedThumbnailToZip(n){const k="META-INF/thumbnail.jpg";if(!generatePackagedThumbnail)return void(n.files[k]&&(n.remove(k),addModalLog("modalLog",PolkaWeb.t("Stripped META-INF/thumbnail.jpg (toggle off)."),"info")));const raster=/\.(jpe?g|png|gif|bmp|webp|tiff?|avif|jxl)$/i;let found=null;for(const[p,f]of Object.entries(n.files))if(!f.dir&&raster.test(p)&&isCoverImage(p)&&!isPackagedDeviceThumbnailPath(p))try{found={path:p,blob:await f.async("blob")};break}catch(e){}if(!found)return n.files[k]&&n.remove(k),void addModalLog("modalLog",PolkaWeb.t("No cover-like raster for device thumbnail; omitted ")+k+".","error");try{const j=await rasterBlobToDeviceThumbnailJpeg(found.blob,225,340,.88);n.file(k,j),addModalLog("modalLog",PolkaWeb.t("Embedded ")+k+PolkaWeb.t(" from ")+found.path.split("/").pop()+" ("+(j.size/1024).toFixed(1)+PolkaWeb.t(" KiB)."),"success")}catch(e){n.files[k]&&n.remove(k),addModalLog("modalLog",PolkaWeb.t("Device thumbnail failed: ")+PolkaWeb.t(e.message),"error")}}
+
+async function optimizeEPUB(file) {
+  try {
+    await loadJsZip();
+    addModalLog("modalLog", PolkaWeb.t("Starting image pass for ") + file.name, "info");
+    const zip = await JSZip.loadAsync(file);
+    addModalLog("modalLog", PolkaWeb.t("Opened EPUB archive."), "info");
+    const gifConverted = await convertGifImagesToJpeg(zip);
+    await applyPackagedThumbnailToZip(zip);
+
+    const keepRegex = /\.jpe?g$/i;
+    const candidates = [];
+    for (const [path, entry] of Object.entries(zip.files)) {
+      if (!entry.dir && keepRegex.test(path) && !isPackagedDeviceThumbnailPath(path)) {
+        candidates.push({ path, entry });
+      }
+    }
+    addModalLog("modalLog", PolkaWeb.t("Preserve mode: JPEG candidates ") + candidates.length + ".", "info");
+
+    let done = 0;
+    for (let idx = 0; idx < candidates.length; idx++) {
+      const { path, entry } = candidates[idx];
+      const pct = Math.round((100 * (idx + 1)) / Math.max(1, candidates.length));
+      addModalLog("modalLog", "[JPEG " + (idx + 1) + "/" + candidates.length + "] [" + pct + "%] " + path, "info");
+      try {
+        const optimized = await resizeJpegInPlace(await entry.async("blob"), path, { maxW: 480, maxH: 800, quality: 1 });
+        zip.remove(path);
+        zip.file(path, optimized.blob);
+        done++;
+        addModalLog(
+          "modalLog",
+          PolkaWeb.t("Optimized JPEG ") + path.split("/").pop() + " (" + optimized.width + "x" + optimized.height + ", " +
+            (optimized.originalSize / 1024).toFixed(1) + " -> " + (optimized.newSize / 1024).toFixed(1) + PolkaWeb.t(" KiB)"),
+          "success"
+        );
+      } catch (e) {
+        addModalLog("modalLog", PolkaWeb.t("JPEG optimization failed on ") + path + ": " + PolkaWeb.t(e.message), "error");
+      }
+    }
+
+    const out = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
+    addModalLog("modalLog", PolkaWeb.t("Preserve mode complete: ") + done + PolkaWeb.t(" JPEG(s) optimized, ") + gifConverted + PolkaWeb.t(" GIF(s) converted."), "success");
+    addModalLog("modalLog", PolkaWeb.t("Repacked archive (") + (out.size / 1024).toFixed(1) + PolkaWeb.t(" KiB)."), "success");
+    return out;
+  } catch (e) {
+    addModalLog("modalLog", PolkaWeb.t("Optimization failed: ") + PolkaWeb.t(e.message), "error");
+    return file;
+  }
+}
+async function uploadBlobToPath(blob, filename, destPath) {
+  const formData = new FormData();
+  formData.append("file", blob, filename);
+  const res = await fetch("/upload?path=" + encodeURIComponent(destPath === "/" ? "" : destPath), {
+    method: "POST",
+    body: formData,
+  });
+  if (!res.ok) throw new Error(PolkaWeb.t(await res.text()));
+  return true;
+}
+
+function getCurrentPath() {
+  try {
+    return decodeURIComponent(new URLSearchParams(window.location.search).get("path") || "/");
+  } catch (e) {
+    return "/";
+  }
+}
+
+function escapeHtml(s) {
+  return s ? s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]) : "";
+}
+
+function escapeAttr(s) {
+  return escapeHtml(s).replace(/"/g, "&quot;");
+}
+
+function folderCoverStack(item) {
+  if (item.thumbnailUrl) {
+    return '<div class="inx-cover inx-folder-thumbnail has-thumbnail" aria-hidden="true"><img loading="lazy" src="' + escapeAttr(item.thumbnailUrl) + '" alt=""></div>';
+  }
+  const covers = Array.isArray(item.coverUrls) ? item.coverUrls.filter(Boolean).slice(0, 3) : [];
+  if (!covers.length) return '<div class="inx-cover inx-folder-cover">▱</div>';
+  return '<div class="inx-cover inx-folder-stack has-thumbnail" aria-hidden="true">' +
+    '<span class="inx-folder-stack-card folder-stack-2"></span>' +
+    '<span class="inx-folder-stack-card folder-stack-1"></span>' +
+    '<span class="inx-folder-stack-card folder-stack-0"><img loading="lazy" src="' + escapeAttr(covers[0]) + '" alt=""></span>' +
+    '</div>';
+}
+
+function formatFileSize(bytes) {
+  if (!bytes) return PolkaWeb.t("0 B");
+  const i = Math.floor(Math.log(bytes) / Math.log(1024));
+  return (bytes / Math.pow(1024, i)).toFixed(1) + " " + [PolkaWeb.t("B"), PolkaWeb.t("KB"), PolkaWeb.t("MB"), PolkaWeb.t("GB")][i];
+}
+
+function formatBreadcrumb(path) {
+  if (!path || path === "/") return '<span class="current">/</span>';
+  const parts = path.replace(/\/$/, "").split("/").filter(Boolean);
+  let html = '<span class="sep">/</span>';
+  let acc = "";
+  for (let i = 0; i < parts.length; i++) {
+    acc += "/" + parts[i];
+    html +=
+      i === parts.length - 1
+        ? `<span class="current">${escapeHtml(parts[i])}</span>`
+        : `<a href="/epub?path=${encodeURIComponent(acc)}">${escapeHtml(parts[i])}</a><span class="sep">/</span>`;
+  }
+  return html;
+}
+
+function hideEpubFolderImportResults() {
+  const el = document.getElementById("epubFolderImportResults");
+  if (!el) return;
+  el.style.display = "none";
+  el.className = "";
+  el.innerHTML = "";
+}
+
+function showEpubFolderImportResults(okCount, failNames, files) {
+  const box = document.getElementById("epubFolderImportResults");
+  if (!box) return;
+  let html = "";
+  const hasFailures = failNames.length > 0;
+  for (const f of files) {
+    const bad = failNames.indexOf(f.name) >= 0;
+    html +=
+      "<li><span>" + escapeHtml(f.name) + '</span><span class="import-result-icon ' +
+      (bad ? ("bad\" aria-label=\"" + PolkaWeb.t("Failed") + "\">&#215;") : 'ok" aria-label="OK">&#10003;') + "</span></li>";
+  }
+  const total = okCount + failNames.length;
+  box.className = "import-summary " + (hasFailures ? "warn" : "ok");
+  box.innerHTML =
+    '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+    (hasFailures
+      ? '<path d="M10 3 2.5 17h15L10 3Z"/><path d="M10 8v4M10 15h.01"/>'
+      : '<path d="M16.5 5.5 8 14l-4.5-4.5"/>') +
+    '</svg><div class="import-summary-body"><div class="import-summary-title">' +
+    (hasFailures ? PolkaWeb.t("Import finished with issues") : PolkaWeb.t("Import complete")) + '</div><div class="import-summary-meta">' +
+    PolkaWeb.format("importCount", okCount, total) +
+    (failNames.length ? PolkaWeb.t(", errors: ") + failNames.length : "") + "</div>" +
+    (html ? "<ul>" + html + "</ul>" : "") +
+    "</div>";
+  box.style.display = "block";
+}
+
+function setUploadStatus(text, count, percent, visible, state) {
+  const box = document.getElementById("upload-status");
+  const label = document.getElementById("upload-status-text");
+  const counter = document.getElementById("upload-status-count");
+  const fill = document.getElementById("progress-fill");
+  if (box) {
+    if (visible !== undefined) box.style.display = visible ? "block" : "none";
+    box.classList.toggle("complete", state === "complete");
+    box.classList.toggle("warn", state === "warn");
+  }
+  if (label && text !== undefined) label.textContent = text;
+  if (counter && count !== undefined) counter.textContent = count;
+  if (fill && percent !== undefined) fill.style.width = Math.max(0, Math.min(100, percent)) + "%";
+}
+
+function filterEpubFiles(fileList) {
+  return Array.from(fileList).filter((f) => f.name.toLowerCase().endsWith(".epub"));
+}
+
+// Optimizes and uploads a batch of EPUB files straight to destPath, with progress shown inline on the
+// page (no modal, no separate confirm step) - used by both the page-level dropzone and folder-row drop
+// targets, and by picking files via the dropzone's click-to-browse fallback.
+async function uploadEpubFiles(files, destPath) {
+  if (!files.length) return;
+  clearModalLog("modalLog");
+  hideEpubFolderImportResults();
+  setUploadStatus(PolkaWeb.t("Preparing import…"), "0/" + files.length, 0, true);
+  addModalLog("modalLog", PolkaWeb.t("Importing ") + files.length + PolkaWeb.t(" file(s) into ") + destPath + ".", "info");
+  addModalLog(
+    "modalLog",
+    PolkaWeb.t("Preserve mode: JPEG in-place optimization at quality 100%") +
+      (generatePackagedThumbnail ? PolkaWeb.t("; packaged device thumbnail on.") : PolkaWeb.t("; packaged device thumbnail off.")) + ".",
+    "info"
+  );
+
+  const prepared = [];
+  for (let idx = 0; idx < files.length; idx++) {
+    const file = files[idx];
+    const prepPct = Math.round((idx / files.length) * 50);
+    setUploadStatus(PolkaWeb.t("Preparing ") + file.name, idx + 1 + "/" + files.length, prepPct, true);
+    addModalLog("modalLog", "--- " + file.name + " ---", "info");
+    const blob = await optimizeEPUB(file);
+    prepared.push({ blob, name: file.name });
+  }
+
+  let succeeded = 0;
+  const failed = [];
+  for (let idx = 0; idx < prepared.length; idx++) {
+    const { blob, name } = prepared[idx];
+    const uploadPct = 50 + Math.round((idx / prepared.length) * 50);
+    setUploadStatus(PolkaWeb.t("Uploading ") + name, idx + 1 + "/" + prepared.length, uploadPct, true);
+    try {
+      await uploadBlobToPath(blob, name, destPath);
+      addModalLog("modalLog", PolkaWeb.t("Uploaded successfully: ") + name, "success");
+      succeeded++;
+    } catch (e) {
+      addModalLog("modalLog", PolkaWeb.t("Upload failed: ") + name + " (" + PolkaWeb.t(e.message) + ")", "error");
+      failed.push(name);
+    }
+  }
+
+  setUploadStatus(failed.length ? PolkaWeb.t("Import finished with issues") : PolkaWeb.t("Import complete"), succeeded + "/" + files.length, 100, true, failed.length ? "warn" : "complete");
+  addModalLog("modalLog", PolkaWeb.t("Import finished. Succeeded: ") + succeeded + PolkaWeb.t(". Failed: ") + failed.length + ".", "success");
+  showEpubFolderImportResults(succeeded, failed, files);
+  await hydrate();
+}
+
+function handleFileInputChange() {
+  const input = document.getElementById("fileInput");
+  if (!input.files || !input.files.length) return;
+  const files = filterEpubFiles(input.files);
+  input.value = "";
+  if (!files.length) {
+    addModalLog("modalLog", PolkaWeb.t("No .epub files selected."), "error");
+    return;
+  }
+  uploadEpubFiles(files, currentPath).catch((e) => addModalLog("modalLog", PolkaWeb.t("Import failed: ") + PolkaWeb.t(e.message), "error"));
+}
+
+async function promptNewFolder() {
+  const name = (prompt(PolkaWeb.t("New folder name")) || "").trim();
+  if (!name) return;
+  if (!/^(?!\.{1,2}$)[^"*:<>?\\/|]+$/.test(name)) {
+    alert(PolkaWeb.t("Invalid folder name"));
+    return;
+  }
+  const formData = new FormData();
+  formData.append("name", name);
+  formData.append("path", currentPath);
+  const res = await fetch("/mkdir", { method: "POST", body: formData });
+  if (res.ok) {
+    await hydrate();
+  } else {
+    alert(PolkaWeb.t("Unable to create folder"));
+  }
+}
+
+function getSelectedItems() {
+  return Array.from(document.querySelectorAll(".select-box:checked")).map((box) => ({
+    path: box.dataset.path || "",
+    name: box.dataset.name || "",
+    type: box.dataset.type || "file",
+  })).filter((item) => item.path);
+}
+
+function ensureBulkOptimizeButton() {
+  const bar = document.getElementById("bulk-actions");
+  const deleteButton = document.getElementById("bulk-delete-btn");
+  if (!bar || !deleteButton) return;
+  let button = document.getElementById("bulk-optimize-btn");
+  if (!button) {
+    button = document.createElement("button");
+    button.id = "bulk-optimize-btn";
+    button.type = "button";
+    button.className = "bulk-delete-btn";
+    button.textContent = PolkaWeb.t("Optimize selected");
+    button.style.background = "#111";
+    button.onclick = optimizeSelectedItems;
+    bar.insertBefore(button, deleteButton);
+  }
+  button.style.marginRight = "8px";
+  button.style.width = "auto";
+  deleteButton.style.width = "auto";
+}
+
+function updateBulkActions() {
+  ensureBulkOptimizeButton();
+  const selected = getSelectedItems();
+  const bar = document.getElementById("bulk-actions");
+  const count = document.getElementById("bulk-count");
+  const optimizeButton = document.getElementById("bulk-optimize-btn");
+  if (bar) bar.classList.toggle("active", selected.length > 0);
+  if (count) count.textContent = PolkaWeb.format("selectedCount", selected.length);
+  if (optimizeButton) optimizeButton.disabled = selected.length === 0;
+}
+
+async function deleteOnePath(path, type) {
+  const formData = new FormData();
+  formData.append("path", path);
+  formData.append("type", type);
+  const res = await fetch("/delete", { method: "POST", body: formData });
+  if (!res.ok) throw new Error(PolkaWeb.t(await res.text()));
+}
+
+async function deletePathRecursive(path, type) {
+  if (type === "folder") {
+    const res = await fetch("/api/files?path=" + encodeURIComponent(path));
+    if (!res.ok) throw new Error(PolkaWeb.t(await res.text()));
+    const children = await res.json();
+    for (const child of children) {
+      const childPath = path.replace(/\/$/, "") + "/" + child.name;
+      await deletePathRecursive(childPath, child.isDirectory ? "folder" : "file");
+    }
+  }
+  await deleteOnePath(path, type);
+}
+
+async function deleteSelectedItems() {
+  const selected = getSelectedItems();
+  if (!selected.length) return;
+  const folders = selected.filter((item) => item.type === "folder").length;
+  const books = selected.length - folders;
+  const label = [
+    books ? PolkaWeb.format("bookCount", books) : "",
+    folders ? PolkaWeb.format("folderCount", folders) : "",
+  ].filter(Boolean).join(PolkaWeb.t(" and "));
+  if (!confirm(PolkaWeb.t("Delete ") + label + PolkaWeb.t("? Folders and their contents will be deleted."))) return;
+
+  const button = document.getElementById("bulk-delete-btn");
+  if (button) button.disabled = true;
+  clearModalLog("modalLog");
+  hideEpubFolderImportResults();
+  setUploadStatus(PolkaWeb.t("Deleting…"), "0/" + selected.length, 0, true);
+
+  let deleted = 0;
+  const failed = [];
+  for (let i = 0; i < selected.length; i++) {
+    const item = selected[i];
+    setUploadStatus(PolkaWeb.t("Deleting ") + item.name, i + 1 + "/" + selected.length, Math.round((i / selected.length) * 100), true);
+    try {
+      await deletePathRecursive(item.path, item.type);
+      deleted++;
+      addModalLog("modalLog", PolkaWeb.t("Deleted: ") + item.name, "success");
+    } catch (e) {
+      failed.push(item.name);
+      addModalLog("modalLog", PolkaWeb.t("Delete failed: ") + item.name + " (" + PolkaWeb.t(e.message) + ")", "error");
+    }
+  }
+
+  setUploadStatus(failed.length ? PolkaWeb.t("Delete finished with issues") : PolkaWeb.t("Delete complete"), deleted + "/" + selected.length, 100, true, failed.length ? "warn" : "complete");
+  showEpubFolderImportResults(deleted, failed, selected.map((item) => ({ name: item.name })));
+  if (button) button.disabled = false;
+  await hydrate();
+}
+
+async function promptDeleteItem(path, name, type) {
+  const isFolder = type === "folder";
+  const copy = isFolder
+    ? PolkaWeb.t("Delete \"") + name + PolkaWeb.t("\" and everything inside it? This cannot be undone.")
+    : PolkaWeb.t("Delete \"") + name + PolkaWeb.t("\"? This cannot be undone.");
+  if (!confirm(copy)) return;
+  try {
+    await deletePathRecursive(path, type);
+    await hydrate();
+  } catch (e) {
+    alert((e && PolkaWeb.t(e.message)) || PolkaWeb.t("Unable to delete item"));
+  }
+}
+
+let moveFolderCache = null;
+let movePickerState = null;
+
+function ensureMovePicker() {
+  if (document.getElementById("move-picker")) return document.getElementById("move-picker");
+  const style = document.createElement("style");
+  style.id = "move-picker-styles";
+  style.textContent =
+    ".inx-move-overlay{position:fixed;inset:0;z-index:1200;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(20,24,28,.42)}" +
+    ".inx-move-overlay.open{display:flex}" +
+    ".inx-move-dialog{width:min(460px,100%);background:#fff;border:1px solid #d9dde1;border-radius:7px;box-shadow:0 18px 50px rgba(25,30,35,.22);padding:20px;color:#202428}" +
+    ".inx-move-header{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:18px;font-weight:650}" +
+    ".inx-move-close{border:0;background:transparent;color:#687078;font-size:24px;line-height:1;cursor:pointer;padding:0 2px}" +
+    ".inx-move-copy{margin:8px 0 18px;color:#687078;font-size:13px;overflow-wrap:anywhere}" +
+    ".inx-move-label{display:block;color:#42484e;font-size:12px;font-weight:600;margin-bottom:7px}" +
+    ".inx-move-select{display:block;width:100%;height:42px;border:1px solid #cfd5da;border-radius:5px;background:#fff;color:#202428;padding:0 11px;font:inherit}" +
+    ".inx-move-error{min-height:18px;margin-top:8px;color:#b42318;font-size:12px}" +
+    ".inx-move-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}" +
+    ".inx-move-btn{border:1px solid #cfd5da;border-radius:5px;background:#fff;color:#202428;padding:9px 15px;font:inherit;cursor:pointer}" +
+    ".inx-move-btn.primary{border-color:#202428;background:#202428;color:#fff}" +
+    ".inx-move-btn:disabled{opacity:.48;cursor:wait}";
+  document.head.appendChild(style);
+
+  const overlay = document.createElement("div");
+  overlay.id = "move-picker";
+  overlay.className = "inx-move-overlay";
+  overlay.innerHTML =
+    '<div class="inx-move-dialog" role="dialog" aria-modal="true" aria-labelledby="move-picker-title">' +
+    ("<div class=\"inx-move-header\"><span id=\"move-picker-title\">" + PolkaWeb.t("Move item") + "</span><button type=\"button\" class=\"inx-move-close\" aria-label=\"" + PolkaWeb.t("Close") + "\">×</button></div>") +
+    '<div class="inx-move-copy"></div>' +
+    ("<label class=\"inx-move-label\" for=\"move-picker-select\">" + PolkaWeb.t("Destination folder") + "</label>") +
+    '<select id="move-picker-select" class="inx-move-select"></select>' +
+    '<div class="inx-move-error" aria-live="polite"></div>' +
+    ("<div class=\"inx-move-actions\"><button type=\"button\" class=\"inx-move-btn cancel\">" + PolkaWeb.t("Cancel") + "</button><button type=\"button\" class=\"inx-move-btn primary submit\" disabled>" + PolkaWeb.t("Move here") + "</button></div>") +
+    "</div>";
+  document.body.appendChild(overlay);
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay || event.target.closest(".inx-move-close,.inx-move-btn.cancel")) {
+      overlay.classList.remove("open");
+      movePickerState = null;
+    }
+  });
+  overlay.querySelector(".submit").addEventListener("click", submitMovePicker);
+  return overlay;
+}
+
+async function loadMoveFolders() {
+  if (moveFolderCache) return moveFolderCache;
+  const folders = new Set(["/"]);
+  const queue = ["/"];
+  let next = 0;
+  async function worker() {
+    while (next < queue.length) {
+      const folder = queue[next++];
+      try {
+        const response = await fetch("/api/files?path=" + encodeURIComponent(folder));
+        if (!response.ok) continue;
+        const items = await response.json();
+        for (const item of items) {
+          if (!item.isDirectory) continue;
+          const child = (folder === "/" ? "" : folder.replace(/\/$/, "")) + "/" + item.name;
+          if (!folders.has(child)) {
+            folders.add(child);
+            queue.push(child);
+          }
+        }
+      } catch (_) {
+        // Keep folders already discovered usable if one directory disappears while scanning.
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  moveFolderCache = Array.from(folders).sort((a, b) => {
+    if (a === "/") return -1;
+    if (b === "/") return 1;
+    return a.localeCompare(b);
+  });
+  return moveFolderCache;
+}
+
+async function promptMove(path, name) {
+  const overlay = ensureMovePicker();
+  const select = overlay.querySelector(".inx-move-select");
+  const copy = overlay.querySelector(".inx-move-copy");
+  const error = overlay.querySelector(".inx-move-error");
+  const submit = overlay.querySelector(".submit");
+  movePickerState = { path, name };
+  copy.textContent = PolkaWeb.t("Choose where to move “") + name + PolkaWeb.t("”.");
+  error.textContent = "";
+  select.disabled = true;
+  submit.disabled = true;
+  select.innerHTML = ("<option>" + PolkaWeb.t("Loading folders…") + "</option>");
+  overlay.classList.add("open");
+  try {
+    const folders = await loadMoveFolders();
+    if (!movePickerState || movePickerState.path !== path) return;
+    const source = path.replace(/\/+$/, "") || "/";
+    const valid = folders.filter((folder) => !(folder === source || (source !== "/" && folder.startsWith(source + "/"))));
+    select.innerHTML = "";
+    for (const folder of valid) {
+      const option = document.createElement("option");
+      option.value = folder;
+      option.textContent = folder;
+      select.appendChild(option);
+    }
+    if (!valid.length) throw new Error(PolkaWeb.t("No valid destination folders found."));
+    const preferred = valid.includes(currentPath) ? currentPath : "/";
+    select.value = preferred;
+    select.disabled = false;
+    submit.disabled = false;
+  } catch (moveError) {
+    select.innerHTML = ("<option>" + PolkaWeb.t("Unable to load folders") + "</option>");
+    error.textContent = PolkaWeb.t(moveError.message) || PolkaWeb.t("Unable to load folders.");
+  }
+}
+
+async function submitMovePicker() {
+  if (!movePickerState) return;
+  const overlay = document.getElementById("move-picker");
+  const select = overlay.querySelector(".inx-move-select");
+  const error = overlay.querySelector(".inx-move-error");
+  const submit = overlay.querySelector(".submit");
+  const destination = select.value;
+  if (!destination || !destination.startsWith("/")) return;
+  const formData = new FormData();
+  formData.append("path", movePickerState.path);
+  formData.append("destination", destination);
+  submit.disabled = true;
+  error.textContent = PolkaWeb.t("Moving…");
+  try {
+    const res = await fetch("/move", { method: "POST", body: formData });
+    if (!res.ok) throw new Error(PolkaWeb.t(await res.text()) || PolkaWeb.t("Unable to move item."));
+    overlay.classList.remove("open");
+    movePickerState = null;
+    moveFolderCache = null;
+    await hydrate();
+  } catch (moveError) {
+    submit.disabled = false;
+    error.textContent = PolkaWeb.t(moveError.message) || PolkaWeb.t("Unable to move item.");
+  }
+}
+
+function childPath(parent, name) {
+  return String(parent || "/").replace(/\/$/, "") + "/" + name;
+}
+
+async function collectEpubOptimizeTargets(item, out) {
+  if (item.type !== "folder") {
+    if (item.name.toLowerCase().endsWith(".epub")) out.push({ path: item.path, name: item.name });
+    return;
+  }
+
+  const res = await fetch("/api/files?path=" + encodeURIComponent(item.path));
+  if (!res.ok) throw new Error(PolkaWeb.t(await res.text()));
+  const children = await res.json();
+  for (const child of children) {
+    await collectEpubOptimizeTargets(
+      {
+        path: childPath(item.path, child.name),
+        name: child.name,
+        type: child.isDirectory ? "folder" : "file",
+      },
+      out
+    );
+  }
+}
+
+async function optimizeExistingEpubJob(path, name, index, total) {
+  const itemStart = Math.round((index / total) * 100);
+  const itemSpan = Math.max(1, Math.round(100 / total));
+  setUploadStatus(PolkaWeb.t("Downloading ") + name, index + 1 + "/" + total, itemStart, true);
+  addModalLog("modalLog", "--- " + name + " ---", "info");
+  const res = await fetch("/download?path=" + encodeURIComponent(path));
+  if (!res.ok) throw new Error(PolkaWeb.t(await res.text()));
+  const sourceBlob = await res.blob();
+  const fileObj = new File([sourceBlob], name, { type: "application/epub+zip" });
+
+  setUploadStatus(PolkaWeb.t("Optimizing ") + name, index + 1 + "/" + total, itemStart + Math.round(itemSpan * 0.35), true);
+  const optimized = await optimizeEPUB(fileObj);
+
+  const destPath = path.substring(0, path.lastIndexOf("/")) || "/";
+  setUploadStatus(PolkaWeb.t("Uploading ") + name, index + 1 + "/" + total, itemStart + Math.round(itemSpan * 0.75), true);
+  await uploadBlobToPath(optimized, name, destPath);
+
+  addModalLog("modalLog", PolkaWeb.t("Re-optimized and re-uploaded: ") + name, "success");
+}
+
+// Re-runs the same client-side JSZip pipeline uploadEpubFiles()/optimizeEPUB() use for new imports,
+// but on a file already on the device: download it, optimize in the browser (the device itself can't
+// spare the RAM/CPU for JPEG re-encoding across a whole EPUB), then re-upload to the same path so
+// handleUpload()'s existing-file overwrite replaces it in place.
+async function optimizeExistingEpub(path, name) {
+  clearModalLog("modalLog");
+  hideEpubFolderImportResults();
+  try {
+    await optimizeExistingEpubJob(path, name, 0, 1);
+    setUploadStatus(PolkaWeb.t("Optimize complete"), "1/1", 100, true, "complete");
+    await hydrate();
+  } catch (e) {
+    setUploadStatus(PolkaWeb.t("Optimize failed"), "0/1", 100, true, "warn");
+    addModalLog("modalLog", PolkaWeb.t("Optimize failed: ") + name + " (" + PolkaWeb.t(e.message) + ")", "error");
+  }
+}
+
+async function optimizeSelectedItems() {
+  const selected = getSelectedItems();
+  if (!selected.length) return;
+  if (
+    !confirm(
+      PolkaWeb.t("Re-optimize selected EPUBs? Selected folders will be scanned for EPUB files and each book will be replaced in place. This cannot be undone.")
+    )
+  ) {
+    return;
+  }
+
+  const button = document.getElementById("bulk-optimize-btn");
+  if (button) button.disabled = true;
+  clearModalLog("modalLog");
+  hideEpubFolderImportResults();
+  setUploadStatus(PolkaWeb.t("Finding EPUBs…"), "0/" + selected.length, 0, true);
+
+  const targets = [];
+  const failed = [];
+  for (const item of selected) {
+    try {
+      await collectEpubOptimizeTargets(item, targets);
+    } catch (e) {
+      failed.push(item.name);
+      addModalLog("modalLog", PolkaWeb.t("Scan failed: ") + item.name + " (" + PolkaWeb.t(e.message) + ")", "error");
+    }
+  }
+
+  const seen = new Set();
+  const uniqueTargets = targets.filter((target) => {
+    if (seen.has(target.path)) return false;
+    seen.add(target.path);
+    return true;
+  });
+
+  if (!uniqueTargets.length) {
+    setUploadStatus(PolkaWeb.t("No EPUBs found"), "0/0", 100, true, "warn");
+    if (button) button.disabled = false;
+    return;
+  }
+
+  let succeeded = 0;
+  for (let i = 0; i < uniqueTargets.length; i++) {
+    const target = uniqueTargets[i];
+    try {
+      await optimizeExistingEpubJob(target.path, target.name, i, uniqueTargets.length);
+      succeeded++;
+    } catch (e) {
+      failed.push(target.name);
+      addModalLog("modalLog", PolkaWeb.t("Optimize failed: ") + target.name + " (" + PolkaWeb.t(e.message) + ")", "error");
+    }
+  }
+
+  setUploadStatus(
+    failed.length ? PolkaWeb.t("Bulk optimize finished with issues") : PolkaWeb.t("Bulk optimize complete"),
+    succeeded + "/" + uniqueTargets.length,
+    100,
+    true,
+    failed.length ? "warn" : "complete"
+  );
+  showEpubFolderImportResults(succeeded, failed, uniqueTargets);
+  if (button) button.disabled = false;
+  await hydrate();
+}
+
+async function promptOptimizeItem(path, name) {
+  if (
+    !confirm(
+      PolkaWeb.t("Re-optimize \"") + name +
+        PolkaWeb.t("\"? This re-encodes its images (JPEG resize/compress, GIF conversion, device thumbnail) and replaces the file on this device. This cannot be undone.")
+    )
+  ) {
+    return;
+  }
+  await optimizeExistingEpub(path, name);
+}
+
+async function promptRename(path, currentName, type) {
+  const isFolder = type === "folder";
+  const dot = isFolder ? -1 : currentName.lastIndexOf(".");
+  const base = dot > 0 ? currentName.slice(0, dot) : currentName;
+  const ext = dot > 0 ? currentName.slice(dot) : "";
+  const input = (prompt(PolkaWeb.t("Rename to"), base) || "").trim();
+  if (!input || input === base) return;
+  if (!/^(?!\.{1,2}$)[^"*:<>?\\/|]+$/.test(input)) {
+    alert(PolkaWeb.t("Invalid name"));
+    return;
+  }
+  const formData = new FormData();
+  formData.append("path", path);
+  formData.append("name", input + ext);
+  const res = await fetch("/rename", { method: "POST", body: formData });
+  if (res.ok) {
+    await hydrate();
+  } else {
+    alert(PolkaWeb.t(await res.text()) || PolkaWeb.t("Unable to rename item"));
+  }
+}
+
+function addDropHandlers(el, onDrop) {
+  ["dragenter", "dragover"].forEach((evt) =>
+    el.addEventListener(evt, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      el.classList.add("dragover");
+    })
+  );
+  ["dragleave", "dragend"].forEach((evt) =>
+    el.addEventListener(evt, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      el.classList.remove("dragover");
+    })
+  );
+  el.addEventListener("drop", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    el.classList.remove("dragover");
+    if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+    const files = filterEpubFiles(e.dataTransfer.files);
+    if (!files.length) {
+      addModalLog("modalLog", PolkaWeb.t("Dropped file(s) ignored - only .epub files are accepted."), "error");
+      return;
+    }
+    onDrop(files);
+  });
+}
+
+// Page-level dropzone: click opens the file picker, drop uploads to the current folder.
+function initEpubDropzone() {
+  const zone = document.getElementById("epubDropzone");
+  const fileInput = document.getElementById("fileInput");
+  if (!zone || !fileInput) return;
+  zone.addEventListener("click", (e) => {
+    if (e.target === fileInput) return;
+    e.preventDefault();
+    fileInput.click();
+  });
+  addDropHandlers(zone, (files) =>
+    uploadEpubFiles(files, currentPath).catch((e) => addModalLog("modalLog", PolkaWeb.t("Import failed: ") + PolkaWeb.t(e.message), "error"))
+  );
+}
+
+// Inline folder/file listing - replaces the old destination-picker modal. Folder rows are their own
+// drop targets: dropping an EPUB directly on a folder imports it there without navigating into it.
+async function hydrate() {
+  currentPath = getCurrentPath();
+  const crumbs = document.getElementById("directory-breadcrumbs");
+  if (crumbs) crumbs.innerHTML = formatBreadcrumb(currentPath);
+
+  const table = document.getElementById("file-table");
+  if (!table) return;
+  try {
+    const res = await fetch("/api/files?path=" + encodeURIComponent(currentPath));
+    const items = await res.json();
+
+    // "fonts" and "sleep" are system folders (custom fonts, sleep-screen images) - not book storage.
+    const visible = items.filter((i) =>
+      i.isDirectory ? !SYSTEM_FOLDERS.includes(i.name.toLowerCase()) : i.name.toLowerCase().endsWith(".epub")
+    );
+
+    let folderCount = 0;
+    let epubCount = 0;
+    visible.forEach((i) => (i.isDirectory ? folderCount++ : epubCount++));
+    const summary = document.getElementById("folder-summary");
+    if (summary) summary.textContent = PolkaWeb.format("booksCount", folderCount, epubCount);
+
+    if (!visible.length) {
+      table.innerHTML =
+        ("<div class=\"empty-state\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 6.5A2.5 2.5 0 0 1 6.5 4H10l2 2h5.5A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5v-10Z\"/></svg><div>" + PolkaWeb.t("No folders or EPUB files here yet") + "</div></div>");
+      updateBulkActions();
+      return;
+    }
+    visible.sort((a, b) =>
+      a.isDirectory === b.isDirectory ? (a.name || "").localeCompare(b.name || "") : a.isDirectory ? -1 : 1
+    );
+
+    const query = epubSearchText.trim().toLowerCase();
+    const filtered = query
+      ? visible.filter((item) => String(item.name || "").toLowerCase().includes(query))
+      : visible;
+    let html = '<div class="file-list inx-' + (epubViewMode === "grid" ? "grid" : "list") + '">';
+    for (const item of filtered) {
+      const itemPath = currentPath.replace(/\/$/, "") + "/" + item.name;
+      const itemPathAttr = escapeAttr(itemPath);
+      const itemNameAttr = escapeAttr(item.name);
+      const renameBtn =
+        '<button type="button" class="row-action rename-btn" data-path="' + itemPathAttr + '" data-name="' + itemNameAttr +
+        '" data-type="' + (item.isDirectory ? "folder" : "file") + ("\" onclick=\"promptRename(this.dataset.path,this.dataset.name,this.dataset.type)\" title=\"" + PolkaWeb.t("Rename") + "\" aria-label=\"" + PolkaWeb.t("Rename") + "\">") +
+        '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m13.5 3.5 3 3L7 16H4v-3l9.5-9.5Z"/></svg></button>';
+      const deleteBtn =
+        '<button type="button" class="row-action danger delete-btn" data-path="' + itemPathAttr + '" data-name="' + itemNameAttr +
+        '" data-type="' + (item.isDirectory ? "folder" : "file") + ("\" onclick=\"promptDeleteItem(this.dataset.path,this.dataset.name,this.dataset.type)\" title=\"" + PolkaWeb.t("Delete") + "\" aria-label=\"" + PolkaWeb.t("Delete") + "\">") +
+        '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12M8 3.5h4L13 6H7l1-2.5ZM6 6l.7 10h6.6L14 6M8.5 8.5v5M11.5 8.5v5"/></svg></button>';
+      const gridDeleteBtn = deleteBtn.replace('class="row-action danger delete-btn"', 'class="row-action danger delete-btn inx-grid-delete"');
+      const optimizeBtn =
+        '<button type="button" class="row-action optimize-btn" data-path="' + itemPathAttr + '" data-name="' + itemNameAttr +
+        ("\" onclick=\"promptOptimizeItem(this.dataset.path,this.dataset.name)\" title=\"" + PolkaWeb.t("Re-optimize (resize/compress images)") + "\" aria-label=\"" + PolkaWeb.t("Re-optimize") + "\">") +
+        '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2 4.5 11h4L8 18l6.5-9h-4L11 2Z"/></svg></button>';
+      const moveBtn =
+        '<button type="button" class="row-action move-btn" data-path="' + itemPathAttr + '" data-name="' + itemNameAttr +
+        ("\" onclick=\"promptMove(this.dataset.path,this.dataset.name)\" title=\"" + PolkaWeb.t("Move to folder") + "\" aria-label=\"" + PolkaWeb.t("Move to folder") + "\">") +
+        '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v14M3 10h14M6.5 6.5 10 3l3.5 3.5M6.5 13.5 10 17l3.5-3.5M6.5 6.5 3 10l3.5 3.5M13.5 6.5 17 10l-3.5 3.5"/></svg></button>';
+
+      if (epubViewMode === "grid") {
+        const title = escapeHtml(item.name.replace(/\.epub$/i, ""));
+        const initial = escapeHtml((item.name.replace(/\.epub$/i, "").trim()[0] || "B").toUpperCase());
+        const cover = item.coverUrl
+          ? '<div class="inx-cover has-thumbnail"><img loading="lazy" src="' + escapeAttr(item.coverUrl) + '" alt=""></div>'
+          : '<div class="inx-cover placeholder">' + initial + '</div>';
+        if (item.isDirectory) {
+          html +=
+            '<div class="folder-card folder-row" data-path="' + itemPathAttr + '">' +
+            '<input class="select-box" type="checkbox" data-path="' + itemPathAttr + '" data-name="' + itemNameAttr + '" data-type="folder" onchange="updateBulkActions()">' +
+            '<a class="folder-open" href="/epub?path=' + encodeURIComponent(itemPath) + '">' + folderCoverStack(item) +
+            '<div class="inx-book-title">' + escapeHtml(item.name) + ("</div><div class=\"inx-book-meta\">" + PolkaWeb.t("Folder") + "</div></a>") + gridDeleteBtn +
+            '<div class="inx-card-actions">' + moveBtn + renameBtn + '</div></div>';
+        } else {
+          html +=
+            '<div class="book-card epub-file">' +
+            '<input class="select-box" type="checkbox" data-path="' + itemPathAttr + '" data-name="' + itemNameAttr + '" data-type="file" onchange="updateBulkActions()">' +
+            '<a class="book-open" href="/epub-viewer.html?path=' + encodeURIComponent(itemPath) + '">' + cover +
+            '<div class="inx-book-title">' + title + '</div><div class="inx-book-meta">' + formatFileSize(item.size) + '</div></a>' + gridDeleteBtn +
+            '<div class="inx-card-actions">' + optimizeBtn + moveBtn + renameBtn + '</div></div>';
+        }
+        continue;
+      }
+
+      if (item.isDirectory) {
+        html +=
+          '<div class="file-row is-folder folder-row" data-path="' + itemPathAttr + '">' +
+          '<input class="select-box" type="checkbox" data-path="' + itemPathAttr + '" data-name="' + itemNameAttr + '" data-type="folder" onchange="updateBulkActions()">' +
+          '<a class="row-main" href="/epub?path=' + encodeURIComponent(itemPath) + '">' +
+          '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4H10l2 2h5.5A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5v-10Z"/></svg>' +
+          '<span class="name">' + escapeHtml(item.name) + ("</span><span class=\"meta\">" + PolkaWeb.t("Folder") + "</span>") +
+          '<svg class="chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 4 6 6-6 6"/></svg></a>' +
+          deleteBtn + moveBtn + renameBtn + '</div>';
+      } else {
+        html +=
+          '<div class="file-row epub-file">' +
+          '<input class="select-box" type="checkbox" data-path="' + itemPathAttr + '" data-name="' + itemNameAttr + '" data-type="file" onchange="updateBulkActions()">' +
+          '<button type="button" class="row-main" onclick="window.location.href=\'/epub-viewer.html?path=' +
+          encodeURIComponent(itemPath) + "'\">" +
+          '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5h9.5A2.5 2.5 0 0 1 18 7v12.5H7.5A2.5 2.5 0 0 1 5 17V5.5A1 1 0 0 1 6 4.5Z"/><path d="M7.5 19.5A2.5 2.5 0 0 1 7.5 14H18"/></svg>' +
+          '<span class="name">' + escapeHtml(item.name) + '<span class="epub-badge">EPUB</span></span>' +
+          '<span class="meta">' + formatFileSize(item.size) + '</span></button>' +
+          optimizeBtn + deleteBtn + moveBtn + renameBtn + '</div>';
+      }
+    }
+    html += "</div>";
+    table.innerHTML = html;
+    updateBulkActions();
+
+    table.querySelectorAll(".folder-row").forEach((row) => {
+      const folderPath = row.getAttribute("data-path");
+      addDropHandlers(row, (files) =>
+        uploadEpubFiles(files, folderPath).catch((e) => addModalLog("modalLog", PolkaWeb.t("Import failed: ") + PolkaWeb.t(e.message), "error"))
+      );
+    });
+  } catch (e) {
+    table.innerHTML = ("<div class=\"empty-state\">" + PolkaWeb.t("Unable to load folder") + "</div>");
+    updateBulkActions();
+  }
+}
+
+function ensureFolderStackStyles() {
+  if (document.getElementById("inx-folder-stack-styles")) return;
+  const style = document.createElement("style");
+  style.id = "inx-folder-stack-styles";
+  style.textContent =
+    ".inx-folder-stack{position:relative!important;z-index:0;display:block!important;overflow:hidden!important;background:transparent!important;box-shadow:none!important}" +
+    ".inx-folder-stack-card{position:absolute;overflow:hidden;border-radius:0!important;background:#d9dcde;box-shadow:none;transform-origin:center bottom}" +
+    ".inx-folder-stack-card img{width:100%;height:100%;object-fit:contain;object-position:left center;background:transparent;display:block}" +
+    ".folder-stack-0{left:0;top:0;width:100%;height:100%;z-index:3;background:transparent;box-shadow:none}" +
+    ".folder-stack-0 img{object-fit:contain;background:transparent}" +
+    ".folder-stack-1{left:10%;top:0;width:100%;height:100%;z-index:2}" +
+    ".folder-stack-2{left:20%;top:0;width:100%;height:100%;z-index:1}" +
+    ".inx-grid .folder-open .inx-folder-stack,.inx-grid .folder-open .inx-folder-cover,.inx-grid .book-open .inx-cover{width:100%!important;max-width:100%!important;height:auto!important;min-height:0!important;aspect-ratio:2/3!important;margin:0!important}" +
+    ".inx-grid .book-open .inx-cover{position:relative;display:block}" +
+    ".inx-grid .book-open .inx-cover img{position:absolute;inset:0;width:100%!important;height:100%!important;object-fit:contain!important;object-position:left center!important}" +
+    ".inx-grid .book-open .inx-cover,.inx-grid .folder-open .inx-cover,.inx-folder-stack,.inx-folder-stack-card,.inx-folder-stack-card img{border-radius:0!important}" +
+    ".inx-grid .inx-grid-delete{position:absolute;z-index:4;top:38px;right:7px;width:30px;height:30px;background:rgba(255,255,255,.94);border:1px solid rgba(255,255,255,.9);box-shadow:0 2px 6px rgba(30,34,38,.18);border-radius:4px!important}" +
+    ".inx-folder-stack.has-thumbnail .folder-stack-1,.inx-folder-stack.has-thumbnail .folder-stack-2{background:#d9dcde!important;box-shadow:none!important}";
+  style.textContent += ".inx-grid .folder-open .inx-folder-thumbnail{aspect-ratio:225/340!important;overflow:hidden!important}.inx-grid .folder-open .inx-folder-thumbnail img{width:100%!important;height:100%!important;object-fit:cover!important;object-position:center!important;background:transparent!important;display:block!important}";
+  style.textContent += ".file-list.inx-grid{grid-template-columns:repeat(7,minmax(0,1fr));justify-content:start}.inx-grid .book-card,.inx-grid .folder-card{max-width:288px}.inx-grid .inx-card-actions{justify-content:flex-end}.inx-grid .folder-open .inx-folder-cover,.inx-grid .book-open .inx-cover{width:100%!important;max-width:100%!important}";
+  document.head.appendChild(style);
+}
+
+function init() {
+  ensureFolderStackStyles();
+  try {
+    generatePackagedThumbnail = localStorage.getItem("epubGeneratePackagedThumbnail") === "true";
+  } catch (e) {
+    generatePackagedThumbnail = false;
+  }
+  updateToggleUI();
+  initEpubDropzone();
+  const search = document.getElementById("inx-book-search");
+  if (search) {
+    search.value = epubSearchText;
+    search.addEventListener("input", () => {
+      epubSearchText = search.value;
+      hydrate();
+    });
+  }
+  const listButton = document.getElementById("inx-list-view-btn");
+  const gridButton = document.getElementById("inx-grid-view-btn");
+  if (listButton) listButton.addEventListener("click", () => setEpubViewMode("list"));
+  if (gridButton) gridButton.addEventListener("click", () => setEpubViewMode("grid"));
+  updateEpubViewControls();
+  hydrate();
+}
+document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();

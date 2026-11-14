@@ -1,0 +1,105 @@
+/**
+ * @file BootActivity.cpp
+ * @brief Definitions for BootActivity.
+ */
+
+#include "BootActivity.h"
+#include "polka/Polka.h"
+
+#include <GfxRenderer.h>
+#include <SDCardManager.h>
+
+#include <functional>
+
+#include "KOReaderCredentialStore.h"
+#include "images/CorgiWhite.h"
+#include "state/OpdsServerStore.h"
+#include "state/RecentBooks.h"
+#include "state/ReaderSetting.h"
+#include "state/Session.h"
+#include "state/SystemSetting.h"
+#include "system/LanguageManager.h"
+#if INX_HAS_FRONTLIGHT || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_MURPHY_M4 || FREEINK_DEVICE_PICCO
+#include "system/Frontlight.h"
+#include "system/FrontlightPreferences.h"
+#endif
+
+extern void onGoToHome();
+extern void openReaderFromCallback(const std::string& path, std::function<void()> returnToCaller);
+extern bool sdCardAvailable;
+extern HalDisplay display;
+extern HalGPIO gpio;
+extern MappedInputManager mappedInputManager;
+extern GfxRenderer renderer;
+extern Activity* currentActivity;
+
+BootActivity::BootActivity(GfxRenderer& renderer, MappedInputManager& inputManager)
+    : Activity("BootActivity", renderer, inputManager) {}
+
+/**
+ * @brief Initializes the boot activity when it becomes active.
+ */
+void BootActivity::onEnter() {
+  Activity::onEnter();
+
+  if (sdCardAvailable) {
+    const bool firstStart = !SdMan.exists("/.system/settings.bin");
+    const bool russianAvailable = polka::installRussianLanguage();
+    polka::installReadingFont();
+    SETTINGS.loadFromFile();
+    if (firstStart && russianAvailable) LanguageManager::setLanguage("ru");
+    LanguageManager::initialize();
+    INX_SERIAL.printf("[POLKA-BOOT] version=%s language=%s fresh=%d\n", polka::kVersion,LanguageManager::activeLanguageCode(),firstStart);
+    renderer.setDarkMode(SETTINGS.darkMode != 0);
+    READER_SETTINGS.loadFromFile();
+    OPDS_STORE.loadOrMigrate({"Default", SETTINGS.opdsServerUrl, SETTINGS.opdsUsername, SETTINGS.opdsPassword});
+#if INX_HAS_FRONTLIGHT || FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_MURPHY_M4 || FREEINK_DEVICE_PICCO
+    frontlight_preferences::Settings lightSettings;
+    if (frontlight_preferences::load(lightSettings)) {
+      frontlight.setColorTemperature(lightSettings.warmPercent);
+      frontlight.setBrightness(lightSettings.brightness);
+      if (lightSettings.enabled == 0) frontlight.off();
+    }
+#endif
+  }
+
+  APP_STATE.loadFromFile();
+  RECENT_BOOKS.loadFromFile();
+
+  if (SdMan.ready() && SdMan.exists(KOReaderCredentialStore::SYSTEM_SETTINGS_PATH)) {
+    (void)KOREADER_STORE.loadFromFile();
+  }
+
+  bootComplete = true;
+}
+
+/**
+ * @brief Main update loop for the boot activity.
+ */
+void BootActivity::loop() {
+  if (bootComplete) {
+#ifdef SIMULATOR
+    // A repeatable full reader test on an isolated simulated SD. Never enabled on a device.
+    if (std::getenv("INX_SIM_OPEN_STATISTICS")) {
+      extern void onGoToStatistics();
+      onGoToStatistics();
+      return;
+    }
+    if (const char* route=std::getenv("POLKA_SIM_SCREEN")) {
+      extern void showPolkaSimulatorScreen(const char*);
+      showPolkaSimulatorScreen(route); return;
+    }
+    const char* path = std::getenv("INX_SIM_OPEN_BOOK");
+    if (path && path[0] == '/') {
+      openReaderFromCallback(path, [] { onGoToHome(); });
+      return;
+    }
+#endif
+    if (SETTINGS.bootSetting == SystemSetting::RECENT_PAGE && !APP_STATE.lastRead.empty()) {
+      openReaderFromCallback(APP_STATE.lastRead, [] { onGoToHome(); });
+      return;
+    }
+    onGoToHome();
+    return;
+  }
+}
