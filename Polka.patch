@@ -1,5 +1,5 @@
 diff --git a/USER_GUIDE.md b/USER_GUIDE.md
-index df1629d..0e55168 100644
+index df1629d..c4b9b75 100644
 --- a/USER_GUIDE.md
 +++ b/USER_GUIDE.md
 @@ -572,6 +572,14 @@ If you use the HTTPS listener, use `https://<server-ip>:7200` (`curl -k` only fo
@@ -17,6 +17,105 @@ index df1629d..0e55168 100644
  Once any of the options above is set up, press **Confirm** while reading to open the reader menu, then select **Sync Progress**. Alternatively, set **Settings -> Controls -> Front buttons -> Menu long press** to **CrossPoint Sync** and hold Confirm to launch sync directly.
  
  - **Sync Clippings** is off by default. Enable it only for a compatible CrossPoint Sync server; manual **Sync Progress** then uploads and downloads this book’s clippings too. Leave it off for ordinary KOSync servers.
+@@ -842,3 +850,28 @@ If the book does not open or the problem continues, use Settings → Reader →
+ If `settings.json` causes the problem, move only `/.crosspoint/settings.json` from the SD card to your computer. This resets device configuration to the defaults. If `state.json` causes the problem, move only `/.crosspoint/state.json` to your computer. This resets startup state, including which book CrossPoint opens on startup. Restart the device after you move the affected file.
+ 
+ Do not delete the `.crosspoint` directory. That folder also holds your bookmarks, clippings, and device settings.
++
++### Polka beta for X3 and X4
++
++Open **Settings → Library → Polka**. Select Text layout to cycle through Compact,
++Regular, Large and the settings in effect when you entered this screen. Each
++change saves size, spacing and margins for reflowable text. The font family stays
++the same. Fixed pages do not reflow.
++
++Select Recent books to filter the ten most recently logged titles by progress.
++If you see No recent matches, press this row again for the next filter.
++Reading includes books below 99%, Almost done covers 80% to below 99%, and
++Finished starts at 99%. Select a time row to jump to the titles. Select a title
++to reopen its original SD path. For moved books, use the file browser.
++
++Times are hours, minutes and seconds for this reader. In Settings → System,
++choose Time Zone (under Clock on readers with a clock chip). Without a clock
++chip, connect to Wi-Fi with Internet access for network time and reopen Polka. Set the time zone before reading.
++Only sessions with at least ten counted seconds on forward page turns are
++recorded on sleep or exit. Wait at least two seconds per page. The snapshot
++uses the last logged progress, which can differ from the current bookmark.
++The last seven days include today. The preceding seven days are separate.
++Thirty-day statistics include today. A streak can end yesterday until you
++read today. One minute qualifies a reading day for the streak and average. The screen reads the last
++128 KiB of the local session log when opened. It flags partial history, makes
++no network request and leaves the full log and upload queue intact.
+diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
+index 0fe7f17..90a2e44 100644
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -690,3 +690,30 @@ STR_TAPS_AND_GESTURES: "Taps and gestures"
+ STR_PAGE_TURN_LONG_PRESS: "Page turn long press"
+ 
+ STR_POWER_DOUBLE_CLICK: "Double click"
++
++STR_POLKA: "Polka"
++STR_POLKA_LOCAL: "Polka · On this reader"
++STR_POLKA_CLOCK: "Time needed · Wi-Fi"
++STR_POLKA_PARTIAL: "Polka · Partial history"
++STR_POLKA_SAVE: "Could not save layout"
++STR_POLKA_STYLE: "Text layout"
++STR_POLKA_MINE: "As opened"
++STR_POLKA_DENSE: "Compact"
++STR_POLKA_NORMAL: "Regular"
++STR_POLKA_LARGE: "Large"
++STR_POLKA_ALL: "All"
++STR_POLKA_READING: "Reading"
++STR_POLKA_ALMOST: "Almost done"
++STR_POLKA_DONE: "Finished"
++STR_POLKA_EMPTY: "No recent matches"
++STR_POLKA_RECENT: "Recent books"
++STR_POLKA_TODAY: "Today"
++STR_POLKA_WEEK: "Last 7 days"
++STR_POLKA_PREVIOUS: "Previous 7 days"
++STR_POLKA_MONTH: "Last 30 days"
++STR_POLKA_ACTIVE: "Reading days / 30"
++STR_POLKA_AVG: "Per reading day / 30"
++STR_POLKA_BEST: "Best day / 30"
++STR_POLKA_STREAK: "Streak / 30"
++STR_POLKA_SESSIONS: "Sessions / 30 days"
++STR_POLKA_UNTITLED: "Untitled"
+diff --git a/lib/I18n/translations/russian.yaml b/lib/I18n/translations/russian.yaml
+index 1f784c5..869f8f2 100644
+--- a/lib/I18n/translations/russian.yaml
++++ b/lib/I18n/translations/russian.yaml
+@@ -676,3 +676,30 @@ STR_BT_CONNECTED_TO: "Подключено: %s"
+ STR_BT_LOW_MEMORY: "Bluetooth: недостаточно памяти"
+ STR_BT_HOLD: "удерж."
+ STR_BT_MAPPING_CLEARED: "Назначение сброшено"
++
++STR_POLKA: "Полка"
++STR_POLKA_LOCAL: "Полка · На читалке"
++STR_POLKA_CLOCK: "Время через Wi-Fi"
++STR_POLKA_PARTIAL: "Полка · Часть истории"
++STR_POLKA_SAVE: "Стиль не сохранён"
++STR_POLKA_STYLE: "Оформление текста"
++STR_POLKA_MINE: "Как при входе"
++STR_POLKA_DENSE: "Плотно"
++STR_POLKA_NORMAL: "Обычно"
++STR_POLKA_LARGE: "Крупно"
++STR_POLKA_ALL: "Все"
++STR_POLKA_READING: "Читаю"
++STR_POLKA_ALMOST: "Почти дочитал"
++STR_POLKA_DONE: "Прочитано"
++STR_POLKA_EMPTY: "Нет подходящих"
++STR_POLKA_RECENT: "Недавние книги"
++STR_POLKA_TODAY: "Сегодня"
++STR_POLKA_WEEK: "За 7 дней"
++STR_POLKA_PREVIOUS: "Предыдущие 7 дней"
++STR_POLKA_MONTH: "За 30 дней"
++STR_POLKA_ACTIVE: "Дней чтения из 30"
++STR_POLKA_AVG: "В день чтения за 30 дней"
++STR_POLKA_BEST: "Лучший день за 30 дней"
++STR_POLKA_STREAK: "Дней подряд из 30"
++STR_POLKA_SESSIONS: "Сеансов за 30 дней"
++STR_POLKA_UNTITLED: "Без названия"
 diff --git a/lib/KOReaderSync/KOReaderCredentialStore.h b/lib/KOReaderSync/KOReaderCredentialStore.h
 index f44695a..27d4832 100644
 --- a/lib/KOReaderSync/KOReaderCredentialStore.h
@@ -205,7 +304,7 @@ index a454fc7..6b66efe 100644
    lastHttpCode = httpCode;
  
 diff --git a/platformio.ini b/platformio.ini
-index 41c17f3..83fce8d 100644
+index 41c17f3..d0634a5 100644
 --- a/platformio.ini
 +++ b/platformio.ini
 @@ -4,7 +4,7 @@ build_cache_dir = .cache
@@ -213,7 +312,7 @@ index 41c17f3..83fce8d 100644
  
  [crosspoint]
 -version = 2.1.0
-+version = 2.1.0-polka.1
++version = 2.1.0-polka.2
  
  [base]
  platform = https://github.com/pioarduino/platform-espressif32/releases/download/55.03.311/platform-espressif32.zip
@@ -293,6 +392,262 @@ index 40d2a2a..d1e3b29 100644
  }
  
  void EpubReaderActivity::loadCachedBookmarks() {
+diff --git a/src/activities/settings/PolkaActivity.cpp b/src/activities/settings/PolkaActivity.cpp
+new file mode 100644
+index 0000000..34abd91
+--- /dev/null
++++ b/src/activities/settings/PolkaActivity.cpp
+@@ -0,0 +1,143 @@
++#include "PolkaActivity.h"
++
++#include <GfxRenderer.h>
++#include <I18n.h>
++
++#include <cstdio>
++
++#include "CrossPointSettings.h"
++#include "SdCardFontSystem.h"
++#include "components/UITheme.h"
++
++namespace fui = freeink::ui;
++
++PolkaActivity::PolkaActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
++    : UiListActivity("Polka", renderer, mappedInput),
++      original{SETTINGS.fontPointSize, SETTINGS.lineSpacing, SETTINGS.screenMargin} {}
++
++void PolkaActivity::onEnter() {
++  RenderLock lock(*this);
++  if (!polka::load(history)) error = tr(STR_FILE_OPEN_FAILED);
++  UiListActivity::onEnter();
++}
++
++int PolkaActivity::listCount() const {
++  int n = BookStart;
++  for (int i = 0; i < history.count; ++i)
++    if (history.books[i].matches(filter)) ++n;
++  return n;
++}
++
++const polka::Book* PolkaActivity::bookAt(int index) const {
++  for (int i = 0; i < history.count; ++i) {
++    if (history.books[i].matches(filter) && index-- == 0) return &history.books[i];
++  }
++  return nullptr;
++}
++
++const char* PolkaActivity::headerTitle() const {
++  if (error) return error;
++  if (history.noClock) return tr(STR_POLKA_CLOCK);
++  if (history.partial) return tr(STR_POLKA_PARTIAL);
++  return tr(STR_POLKA_LOCAL);
++}
++
++void PolkaActivity::nextStyle() {
++  const Layout layouts[] = {original,
++                            {12, CrossPointSettings::LINE_SPACING_110, 5},
++                            {14, CrossPointSettings::LINE_SPACING_120, 10},
++                            {18, CrossPointSettings::LINE_SPACING_145, 20}};
++  {
++    RenderLock lock;
++    style = (style + 1) % 4;
++    const Layout& layout = layouts[style];
++    SETTINGS.fontPointSize = layout.size;
++    SETTINGS.lineSpacing = layout.spacing;
++    SETTINGS.screenMargin = layout.margin;
++    // No preview here. ReaderActivity loads the font once, after this screen closes.
++    if (style && SETTINGS.sdFontFamilyName[0]) {
++      const auto* family = sdFontSystem.registry().findFamily(SETTINGS.sdFontFamilyName);
++      if (family && !family->vector) {
++        if (const auto* size = family->findNearestSize(layout.size)) SETTINGS.fontPointSize = size->pointSize;
++      }
++    }
++  }
++  const bool saved = SETTINGS.saveToFile();
++  RenderLock lock;
++  error = saved ? nullptr : tr(STR_POLKA_SAVE);
++}
++
++void PolkaActivity::activateIndex(int index) {
++  if (index == Style) {
++    nextStyle();
++  } else if (index == Books) {
++    RenderLock lock;
++    filter = static_cast<polka::Filter>((static_cast<int>(filter) + 1) % 4);
++  } else if (index >= BookStart) {
++    const auto* book = bookAt(index - BookStart);
++    std::string path;
++    if (book && polka::pathFor(*book, path)) {
++      app.clearTapFlash();
++      onSelectBook(path);
++      return;
++    }
++    RenderLock lock;
++    error = tr(STR_FILE_OPEN_FAILED);
++  } else {
++    moveSelectionTo(listCount() > BookStart ? BookStart : Books);
++    return;
++  }
++  requestUpdate();
++}
++
++void PolkaActivity::buildScreen(UiScreen& screen) {
++  const auto& metrics = UITheme::getInstance().getMetrics();
++  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
++                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
++  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
++  const int count = listCount();
++  const char* filters[] = {tr(STR_POLKA_ALL), tr(STR_POLKA_READING), tr(STR_POLKA_ALMOST), tr(STR_POLKA_DONE)};
++  const char* styles[] = {tr(STR_POLKA_MINE), tr(STR_POLKA_DENSE), tr(STR_POLKA_NORMAL), tr(STR_POLKA_LARGE)};
++  auto row = [this](int i, const char* label, const char* value) {
++    rows[i].label = label;
++    rows[i].value = value;
++    rows[i].actionValue = static_cast<int16_t>(i);
++  };
++  auto timeRow = [&](int i, const char* label, uint32_t seconds) {
++    snprintf(values[i], sizeof(values[i]), "%lu:%02lu:%02lu", static_cast<unsigned long>(seconds / 3600),
++             static_cast<unsigned long>(seconds / 60 % 60), static_cast<unsigned long>(seconds % 60));
++    row(i, label, history.noClock ? "-" : values[i]);
++  };
++  auto number = [&](int i, const char* label, unsigned n) {
++    snprintf(values[i], sizeof(values[i]), "%u", n);
++    row(i, label, history.noClock ? "-" : values[i]);
++  };
++  row(Style, tr(STR_POLKA_STYLE), styles[style]);
++  row(Books, count == BookStart ? tr(STR_POLKA_EMPTY) : tr(STR_POLKA_RECENT), filters[static_cast<int>(filter)]);
++  timeRow(Today, tr(STR_POLKA_TODAY), history.seconds[0]);
++  timeRow(Week, tr(STR_POLKA_WEEK), history.total(0, 7));
++  timeRow(Previous, tr(STR_POLKA_PREVIOUS), history.total(7, 14));
++  timeRow(Month, tr(STR_POLKA_MONTH), history.total(0, 30));
++  const unsigned days = history.active();
++  number(Active, tr(STR_POLKA_ACTIVE), days);
++  timeRow(Average, tr(STR_POLKA_AVG), history.average());
++  timeRow(Best, tr(STR_POLKA_BEST), history.best());
++  number(Streak, tr(STR_POLKA_STREAK), history.streak());
++  number(Sessions, tr(STR_POLKA_SESSIONS), history.sessions);
++  for (int i = BookStart; i < count; ++i) {
++    const auto* book = bookAt(i - BookStart);
++    if (!book) break;
++    snprintf(values[i], sizeof(values[i]), "%u%%", static_cast<unsigned>(book->progress / 100));
++    row(i, *book->title ? book->title : tr(STR_POLKA_UNTITLED), values[i]);
++  }
++  fui::ListProps props;
++  props.items = rows;
++  props.count = static_cast<uint16_t>(count);
++  props.action = ACTION_ROW;
++  props.inputMask = fui::InputTouch;
++  props.valueInset = 8;
++  props.labelText = screen.theme().smallText;
++  props.labelText.maxLines = 2;
++  syncListViewport(screen, props);
++  screen.list(props);
++}
+diff --git a/src/activities/settings/PolkaActivity.h b/src/activities/settings/PolkaActivity.h
+new file mode 100644
+index 0000000..90a8f56
+--- /dev/null
++++ b/src/activities/settings/PolkaActivity.h
+@@ -0,0 +1,30 @@
++#pragma once
++
++#include "activities/UiListActivity.h"
++#include "sync/PolkaSummary.h"
++
++class PolkaActivity final : public UiListActivity {
++ public:
++  PolkaActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
++  void onEnter() override;
++
++ private:
++  enum Row { Style, Books, Today, Week, Previous, Month, Active, Average, Best, Streak, Sessions, BookStart };
++  static constexpr int CAPACITY = BookStart + polka::RECENT;
++  struct Layout {
++    uint8_t size, spacing, margin;
++  };
++  const Layout original;
++  polka::Summary history;
++  polka::Filter filter = polka::Filter::All;
++  uint8_t style = 0;
++  const char* error = nullptr;
++  freeink::ui::ListItem rows[CAPACITY]{};
++  char values[CAPACITY][20]{};
++  int listCount() const override;
++  const polka::Book* bookAt(int index) const;
++  void buildScreen(UiScreen& screen) override;
++  void activateIndex(int index) override;
++  const char* headerTitle() const override;
++  void nextStyle();
++};
+diff --git a/src/activities/settings/SettingsActivity.cpp b/src/activities/settings/SettingsActivity.cpp
+index 6e9baac..d67d6e8 100644
+--- a/src/activities/settings/SettingsActivity.cpp
++++ b/src/activities/settings/SettingsActivity.cpp
+@@ -28,12 +28,14 @@
+ #include "MappedInputManager.h"
+ #include "OpdsServerListActivity.h"
+ #include "OtaUpdateActivity.h"
++#include "PolkaActivity.h"
+ #include "SdCardFontSystem.h"
+ #include "SdFirmwareUpdateActivity.h"
+ #include "SettingsList.h"
+ #include "SilentRestart.h"
+ #include "StatusBarSettingsActivity.h"
+ #include "TextSettingsActivity.h"
++#include "TimezonePickerActivity.h"
+ #include "activities/network/WifiSelectionActivity.h"
+ #include "activities/util/IntervalSelectionActivity.h"
+ #include "components/UITheme.h"
+@@ -181,13 +183,16 @@ void SettingsActivity::rebuildSettings() {
+     }
+   }
+ 
+-  // Clock configuration only exists where the RTC probe found hardware.
++  // A reader without an RTC still uses local time for its session log after Wi-Fi time sync.
+   if (halClock.isAvailable()) {
+     addAction(SettingsSection::General, StrId::STR_CLOCK, SettingAction::ClockSettings);
++  } else {
++    addAction(SettingsSection::General, StrId::STR_TIMEZONE, SettingAction::Timezone);
+   }
+   addAction(SettingsSection::Reader, StrId::STR_CUSTOMISE_STATUS_BAR, SettingAction::CustomiseStatusBar);
+   addAction(SettingsSection::Reader, StrId::STR_CLEAR_READING_CACHE, SettingAction::ClearCache);
+ 
++  addAction(SettingsSection::Library, StrId::STR_POLKA, SettingAction::Polka);
+   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
+ 
+   addAction(SettingsSection::Network, StrId::STR_WIFI_NETWORKS, SettingAction::Network);
+@@ -448,6 +453,20 @@ void SettingsActivity::toggleSelectedSetting() {
+       case SettingAction::ClearCache:
+         startActivityForResult(std::make_unique<ClearCacheActivity>(renderer, mappedInput), resultHandler);
+         break;
++      case SettingAction::Timezone:
++        if (auto activity = makeUniqueNoThrow<TimezonePickerActivity>(renderer, mappedInput)) {
++          startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
++        } else {
++          LOG_ERR("SETTINGS", "OOM: TimezonePickerActivity");
++        }
++        break;
++      case SettingAction::Polka:
++        if (auto activity = makeUniqueNoThrow<PolkaActivity>(renderer, mappedInput)) {
++          startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
++        } else {
++          LOG_ERR("SETTINGS", "OOM: PolkaActivity");
++        }
++        break;
+       case SettingAction::RefreshLibrary: {
+         // Blocking, like the Library screen's own rebuild: the walk needs the
+         // card to itself, so the render task stays locked out.
+diff --git a/src/activities/settings/SettingsActivity.h b/src/activities/settings/SettingsActivity.h
+index 8f498cd..1920dc2 100644
+--- a/src/activities/settings/SettingsActivity.h
++++ b/src/activities/settings/SettingsActivity.h
+@@ -24,6 +24,8 @@ enum class SettingAction {
+   Network,
+   Bluetooth,
+   ClearCache,
++  Timezone,
++  Polka,
+   RefreshLibrary,
+   CheckForUpdates,
+   SdFirmwareUpdate,
 diff --git a/src/main.cpp b/src/main.cpp
 index 9a853fa..05e8fe8 100644
 --- a/src/main.cpp
@@ -415,6 +770,219 @@ index 9a853fa..05e8fe8 100644
    } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_JOIN_NETWORK) {
      // Rebooted on the way *into* File Transfer > Join Network for a fresh heap;
      // resume that flow directly instead of landing on home.
+diff --git a/src/sync/PolkaSummary.h b/src/sync/PolkaSummary.h
+new file mode 100644
+index 0000000..fdb1191
+--- /dev/null
++++ b/src/sync/PolkaSummary.h
+@@ -0,0 +1,108 @@
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++#include <string>
++
++namespace polka {
++constexpr int HISTORY = 30;
++constexpr int RECENT = 10;
++constexpr int DAY = 86400;
++enum class Filter { All, Reading, Almost, Finished };
++
++// Local identity uses the path even when KOSync uses only the basename.
++// Keep the sync id as well to detect a replaced log before reopening.
++inline uint64_t pathKey(const char* path) {
++  if (!*path) return 0;
++  uint64_t hash = 14695981039346656037ULL;
++  while (*path) hash = (hash ^ static_cast<uint8_t>(*path++)) * 1099511628211ULL;
++  return hash;
++}
++
++struct Book {
++  uint64_t key = 0;
++  char id[33]{};
++  char title[81]{};
++  uint32_t offset = 0;
++  uint16_t progress = 0;
++
++  bool matches(Filter filter) const {
++    if (filter == Filter::Finished) return progress >= 9900;
++    if (filter == Filter::Almost) return progress >= 8000 && progress < 9900;
++    return filter == Filter::All || progress < 9900;
++  }
++};
++
++struct Summary {
++  Book books[RECENT]{};
++  int count = 0;
++  uint32_t seconds[HISTORY]{};
++  unsigned sessions = 0;
++  bool partial = false;
++  bool noClock = false;
++
++  // Most recent first. A reread replaces the previous position, even when lower.
++  void remember(const char* id, const char* title, uint32_t offset, uint16_t bp, const char* path = "") {
++    if (strlen(id) != 32 || strlen(title) > 80 || bp > 10000) return;
++    int i = 0;
++    const uint64_t key = pathKey(path);
++    while (i < count && (books[i].key != key || (!key && strcmp(id, books[i].id)))) ++i;
++    if (i == count && count < RECENT) ++count;
++    for (int j = std::min(i, RECENT - 1); j > 0; --j) books[j] = books[j - 1];
++    memcpy(books[0].id, id, 33);
++    memcpy(books[0].title, title, strlen(title) + 1);
++    books[0].key = key;
++    books[0].offset = offset;
++    books[0].progress = bp;
++  }
++
++  // Attribute each part of a session to its local calendar day, including midnight.
++  void add(int64_t today, int64_t start, uint32_t duration, int tz) {
++    if (today < HISTORY || start < 946684800 || start > 4102444800LL || duration < 10 || duration > 7 * DAY ||
++        tz < -720 || tz > 840)
++      return;
++    int64_t t = start + tz * 60;
++    const int64_t end = t + duration;
++    if (end <= (today - HISTORY + 1) * DAY || t >= (today + 1) * DAY) return;
++    ++sessions;
++    while (t < end) {
++      const int64_t day = t / DAY;
++      const int64_t next = std::min(end, (day + 1) * DAY);
++      const int64_t age = today - day;
++      if (age >= 0 && age < HISTORY) seconds[age] += static_cast<uint32_t>(next - t);
++      t = next;
++    }
++  }
++
++  uint32_t total(int begin, int end) const {
++    uint32_t result = 0;
++    for (int i = begin; i < end; ++i) result += seconds[i];
++    return result;
++  }
++
++  unsigned active() const {
++    return std::count_if(seconds, seconds + HISTORY, [](uint32_t s) { return s >= 60; });
++  }
++  uint32_t average() const {
++    uint32_t sum = 0;
++    unsigned days = 0;
++    for (uint32_t value : seconds) {
++      if (value < 60) continue;
++      sum += value;
++      ++days;
++    }
++    return days ? sum / days : 0;
++  }
++  uint32_t best() const { return *std::max_element(seconds, seconds + HISTORY); }
++  int streak() const {
++    const int first = seconds[0] >= 60 ? 0 : 1;
++    int end = first;
++    while (end < HISTORY && seconds[end] >= 60) ++end;
++    return end - first;
++  }
++};
++
++bool load(Summary& result);
++bool pathFor(const Book& book, std::string& path);
++}  // namespace polka
+diff --git a/src/sync/ReadingSessionLog.cpp b/src/sync/ReadingSessionLog.cpp
+index 47935da..acfd1dd 100644
+--- a/src/sync/ReadingSessionLog.cpp
++++ b/src/sync/ReadingSessionLog.cpp
+@@ -1,6 +1,7 @@
+ #include "ReadingSessionLog.h"
+ 
+ #include <ArduinoJson.h>
++#include <FsHelpers.h>
+ #include <HalClock.h>
+ #include <HalStorage.h>
+ #include <KOReaderCredentialStore.h>
+@@ -17,6 +18,7 @@
+ #include <cstring>
+ #include <ctime>
+ 
++#include "PolkaSummary.h"
+ #include "SyncRequest.h"
+ 
+ namespace {
+@@ -280,3 +282,78 @@ bool readingSessionLog::upload(SyncRequest& sync) {
+   file.close();
+   return ok;
+ }
++
++namespace {
++bool addLocalRecord(polka::Summary& result, char* line, size_t length, size_t record, int64_t now, int64_t today) {
++  JsonDocument entry;
++  if (!SyncRequest::parse(entry, line, length)) return false;
++  const char* document = entry["doc"] | "";
++  const int64_t start = entry["start"] | static_cast<int64_t>(0);
++  const uint32_t duration = entry["secs"] | 0U;
++  const int bp = entry["to"] | -1;
++  const int tz = entry["tz"] | 0;
++  if (!isDocumentId(document) || start < MIN_START || start > MAX_CHIP_EPOCH || duration < MIN_SECONDS ||
++      duration > MAX_SECONDS || bp < 0 || bp > 10000 || tz < -720 || tz > 840 ||
++      (!result.noClock && start + duration > now + MAX_FUTURE_SECONDS))
++    return false;
++  result.remember(document, entry["title"] | "", record, bp, entry["path"] | "");
++  result.add(today, start, duration, tz);
++  return true;
++}
++}  // namespace
++
++bool polka::load(Summary& result) {
++  const int64_t now = readingSessionLog::clockNow();
++  result.noClock = now <= 0;
++  const int64_t today = result.noClock ? 0 : (now + utcOffsetMinutes(static_cast<time_t>(now)) * 60) / DAY;
++  if (!Storage.exists(LOG_PATH)) return true;
++  HalFile file = Storage.open(LOG_PATH);
++  auto buffer = makeUniqueNoThrow<char[]>(2 * MAX_LINE + 1);
++  if (!file || !buffer) return false;
++  // Sequential reads bound I/O even for a window filled with empty lines.
++  // Include the preceding byte so a record at the window boundary survives.
++  constexpr size_t WINDOW = 128 * 1024;
++  const size_t size = file.size();
++  size_t position = size > WINDOW ? size - WINDOW - 1 : 0;
++  if (!file.seek(position)) return false;
++  bool skip = size > WINDOW;
++  result.partial = skip;
++  size_t record = position;
++  char* const chunk = buffer.get();
++  char* const line = chunk + MAX_LINE;
++  size_t length = 0;
++  while (position < size) {
++    const size_t wanted = std::min(MAX_LINE, size - position);
++    const int got = file.read(chunk, wanted);
++    if (got != static_cast<int>(wanted)) return false;
++    for (int i = 0; i < got; ++i, ++position) {
++      if (chunk[i] != '\n') {
++        if (length >= MAX_LINE) skip = true;
++        if (!skip) line[length++] = chunk[i];
++        continue;
++      }
++      line[length] = '\0';
++      if (skip || !length || !addLocalRecord(result, line, length, record, now, today)) result.partial = true;
++      record = position + 1;
++      skip = false;
++      length = 0;
++    }
++  }
++  if (length || skip) result.partial = true;
++  return true;
++}
++
++bool polka::pathFor(const Book& book, std::string& path) {
++  HalFile file = Storage.open(LOG_PATH);
++  auto line = makeUniqueNoThrow<char[]>(MAX_LINE + 1);
++  size_t offset = book.offset;
++  JsonDocument entry;
++  if (!file || !line || !readLine(file, offset, line.get(), MAX_LINE + 1) ||
++      !SyncRequest::parse(entry, line.get(), strlen(line.get())) || strcmp(book.id, entry["doc"] | ""))
++    return false;
++  path = entry["path"] | "";
++  return !path.empty() && pathKey(path.c_str()) == book.key && path.front() == '/' &&
++         path.find("/../") == std::string::npos &&
++         (FsHelpers::hasReflowableBookExtension(path) || FsHelpers::hasXtcExtension(path)) &&
++         Storage.exists(path.c_str());
++}
 diff --git a/src/sync/SyncEngine.h b/src/sync/SyncEngine.h
 index 7f62c00..2a8a745 100644
 --- a/src/sync/SyncEngine.h
@@ -517,3 +1085,20 @@ index a55cbd8..788375a 100644
    const bool upload = remote.result == KOReaderSyncClient::NOT_FOUND ||
                        (remote.result == KOReaderSyncClient::OK && progress.percentage >= remote.remote.percentage);
    if (!upload) {
+diff --git a/src/util/Timezones.cpp b/src/util/Timezones.cpp
+index a0c57e2..f0fed34 100644
+--- a/src/util/Timezones.cpp
++++ b/src/util/Timezones.cpp
+@@ -42,10 +42,10 @@ constexpr TimezoneInfo TABLE[] = {
+     {"Tehran", "IRST-3:30", 14},
+     {"Dubai / Tbilisi", "GST-4", 16},
+     {"Kabul", "AFT-4:30", 18},
+-    {"Karachi / Tashkent", "PKT-5", 20},
++    {"Karachi / Tashkent / Almaty", "PKT-5", 20},
+     {"India / Colombo", "IST-5:30", 22},
+     {"Kathmandu", "NPT-5:45", 23},
+-    {"Dhaka / Almaty", "BST-6", 24},
++    {"Dhaka", "BST-6", 24},
+     {"Yangon", "MMT-6:30", 26},
+     {"Bangkok / Jakarta / Hanoi", "ICT-7", 28},
+     {"China / Hong Kong / Taipei", "CST-8", 32},
