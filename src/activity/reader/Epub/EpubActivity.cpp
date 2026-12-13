@@ -482,7 +482,7 @@ bool EpubActivity::loadProgress() {
  * @param currentPage Current page number
  * @param pageCount Total pages in current chapter
  */
-bool EpubActivity::saveProgress(int spineIndex, int currentPage, int pageCount, const bool saveRecentNow) {
+bool EpubActivity::saveProgress(int spineIndex, int currentPage, int pageCount, const bool saveRecentNow, const uint32_t* anchor) {
   if (!bookProgress || !epub) return false;
 
   BookProgress::Data data;
@@ -498,8 +498,12 @@ bool EpubActivity::saveProgress(int spineIndex, int currentPage, int pageCount, 
   }
 
   if (section && section->currentPage == currentPage && spineIndex == currentSpineIndex) {
-    const auto text = pageAnchorText(section->loadPageFromSectionFile());
-    localAnchor_ = text.size() >= kAnchorLength ? anchorHash(text.data()) : 0;
+    if (anchor) {
+      localAnchor_ = *anchor;
+    } else {
+      const auto text = pageAnchorText(section->loadPageFromSectionFile());
+      localAnchor_ = text.size() >= kAnchorLength ? anchorHash(text.data()) : 0;
+    }
     data.textAnchor = localAnchor_;
     data.layout = savedLayout_ = positionLayout();
   }
@@ -2488,9 +2492,9 @@ void EpubActivity::renderScreen(const bool clearFramebuffer) {
     section->currentPage = 0;
   }
 
-  const unsigned long pageLoadStart = sectionWasMissing ? millis() : 0;
+  const unsigned long pageLoadStart = millis();
   auto page = section->loadPageFromSectionFile();
-  const unsigned long pageLoadMs = sectionWasMissing ? millis() - pageLoadStart : 0;
+  const unsigned long pageLoadMs = millis() - pageLoadStart;
   if (!page) {
     INX_SERIAL.printf("[%lu] [EPA] renderScreen: page deserialize failed spine=%d page=%d count=%u\n", millis(),
                   currentSpineIndex, section->currentPage, static_cast<unsigned>(section->pageCount));
@@ -2500,14 +2504,27 @@ void EpubActivity::renderScreen(const bool clearFramebuffer) {
     return;
   }
 
-  const unsigned long renderStart = sectionWasMissing ? millis() : 0;
+  // Hash the loaded page before drawing can evict it. Avoid another cache
+  // lookup when saving the same position, including on a layout change.
+  const int anchorPage = section->currentPage, anchorSpine = currentSpineIndex;
+  const uint32_t anchor = [page]() -> uint32_t {
+    const auto text = pageAnchorText(page);
+    return text.size() >= kAnchorLength ? anchorHash(text.data()) : 0;
+  }();
+  const unsigned long renderStart = millis();
   renderContents(page, info.totalMarginTop, info.totalMarginRight, info.totalMarginBottom, info.totalMarginLeft);
-  const unsigned long renderMs = sectionWasMissing ? millis() - renderStart : 0;
+  const unsigned long renderMs = millis() - renderStart;
 
   if (settingsDrawerVisible && settingsDrawer) settingsDrawer->render();
   if (navigation_) navigation_->render();
 
-  const bool persisted = saveProgress(currentSpineIndex, section->currentPage, section->pageCount, false);
+  const unsigned long saveStart = millis();
+  const bool samePage = section->currentPage == anchorPage && currentSpineIndex == anchorSpine;
+  const bool persisted = saveProgress(currentSpineIndex, section->currentPage, section->pageCount, false, samePage ? &anchor : nullptr);
+  const unsigned long saveMs = millis() - saveStart;
+  if (sectionWasMissing || millis() - pageLoadStart >= 300) {
+    INX_SERIAL.printf("[PAGE] load=%lu render=%lu save=%lu total=%lu ms\n", pageLoadMs, renderMs, saveMs, millis() - pageLoadStart);
+  }
   if (traceOpen_) {
     INX_SERIAL.printf("[READER-OPEN] spine=%d page=%d pages=%d top=%d left=%d saved=%d card=%d anchor=%08lx\n",
                       currentSpineIndex, section->currentPage, section->pageCount, info.totalMarginTop, info.totalMarginLeft,

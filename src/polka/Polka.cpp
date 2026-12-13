@@ -63,6 +63,8 @@ constexpr const char* kDir = "/.system/polka";
 constexpr const char* kConfig = "/.system/polka/config.json";
 constexpr const char* kBooks = "/.system/polka/books.json";
 constexpr const char* kJournal = "/.system/polka/journal.jsonl";
+constexpr const char* kOldJournal = "/.system/polka/journal.previous";
+constexpr const char* kBadJournal = "/.system/polka/journal-recovery.jsonl";
 constexpr const char* kCurrent = "/.system/polka/current.json";
 constexpr const char* kReading = "/.system/polka/reading.json";
 constexpr const char* kQuotes = "/.system/polka/quotes.json";
@@ -117,6 +119,7 @@ struct Config {
   uint32_t marksSince = 0;
   bool placesWaiting = false;  ///< some book in books.json has a place to open at
   uint32_t lastAuto = 0;
+  uint32_t lastFull = 0;
   std::string lastResult;
   std::string booksHash;
 };
@@ -141,6 +144,18 @@ unsigned long pageShownAt = 0;
 
 /** Set by cancelWork(): a sync in flight stops at the next step. */
 std::atomic<bool> stopWork{false};
+
+// Shared by the pre-sleep connection and HTTP calls. A blocking Wi-Fi scan,
+// TLS handshake or SD operation may finish after the budget has expired.
+constexpr uint32_t kSleepMs = 12000;
+struct SleepBudget {
+  const uint32_t start = millis();
+  int remaining() const {
+    const uint32_t elapsed = uint32_t(millis()) - start;
+    return elapsed >= kSleepMs ? 0 : int(kSleepMs - elapsed);
+  }
+};
+
 
 #if defined(POLKA_HOST_TEST)
 uint32_t nowUnix() { return hostNow(); }
@@ -185,8 +200,16 @@ bool writeAll(const char* path, const std::string& data) {
     SdMan.remove(tmp.c_str());
     return false;
   }
-  if (SdMan.exists(path)) SdMan.remove(path);
-  return SdMan.rename(tmp.c_str(), path);
+  if (!SdMan.exists(path)) return SdMan.rename(tmp.c_str(), path);
+  const auto old = std::string(path) + ".prev";
+  if (SdMan.exists(old.c_str()) && !SdMan.remove(old.c_str())) return false;
+  if (!SdMan.rename(path, old.c_str())) return false;
+  if (!SdMan.rename(tmp.c_str(), path)) {
+    SdMan.rename(old.c_str(), path);
+    return false;
+  }
+  SdMan.remove(old.c_str());
+  return true;
 }
 
 bool readJson(const char* path, JsonDocument& doc, const size_t maxBytes = 512 * 1024) {
@@ -209,6 +232,15 @@ void recoverSession();
 void loadConfig() {
   if (cfg.loaded) return;
   cfg.loaded = true;
+  // A failed power cycle between the two renames must not strand the original.
+  {
+    const SdIoMutex::Lock sd;
+    if (!SdMan.exists(kJournal) && SdMan.exists(kOldJournal)) SdMan.rename(kOldJournal, kJournal);
+    for (auto path : {kConfig, kBooks, kCurrent}) {
+      const auto old = std::string(path) + ".prev";
+      if (!SdMan.exists(path) && SdMan.exists(old.c_str())) SdMan.rename(old.c_str(), path);
+    }
+  }
   JsonDocument doc;
   if (readJson(kConfig, doc)) {
     cfg.server = doc["server"] | kDefaultServer;
@@ -217,6 +249,8 @@ void loadConfig() {
     cfg.autoSync = doc["auto"] | true;
     cfg.sleepQuote = doc["sleep_quote"] | false;
     cfg.lastSync = doc["last_sync"] | 0U;
+    cfg.lastAuto = doc["last_auto"] | 0U;
+    cfg.lastFull = doc["last_full"] | cfg.lastSync;
     cfg.recentSnapshot = doc["recent_snapshot"] | 0U;
     cfg.recentPending = doc["recent_pending"] | false;
     cfg.positionsSince = doc["positions_since"] | 0U;
@@ -238,6 +272,8 @@ void saveConfig() {
   doc["auto"] = cfg.autoSync;
   doc["sleep_quote"] = cfg.sleepQuote;
   doc["last_sync"] = cfg.lastSync;
+  doc["last_auto"] = cfg.lastAuto;
+  doc["last_full"] = cfg.lastFull;
   doc["recent_snapshot"] = cfg.recentSnapshot;
   doc["recent_pending"] = cfg.recentPending;
   doc["positions_since"] = cfg.positionsSince;
@@ -251,7 +287,9 @@ void saveConfig() {
 void forgetCardFiles() {
   const SdIoMutex::Lock sd;
   savedReadingCard = -1; savedReading = {};
-  for (const char* path : {kBooks, kJournal, kCurrent, kReading, kQuotes}) {
+  for (const char* path : {kBooks, kJournal, kOldJournal, kBadJournal, kCurrent, kReading, kQuotes}) {
+    SdMan.remove((std::string(path) + ".prev").c_str());
+    SdMan.remove((std::string(path) + ".tmp").c_str());
     if (SdMan.exists(path)) SdMan.remove(path);
   }
 }
@@ -348,16 +386,19 @@ void noteBook(const Session& s) {
 }
 
 /** Writes a finished session to the journal and the book list. */
-void storeSession(const Session& s) {
-  if (s.id.empty() || s.start < kClockValid) return;
-  if (s.ms >= kMinSessionMs) appendJournal(s);
+bool storeSession(const Session& s) {
+  if (s.id.empty() || s.start < kClockValid) return true;
+  const bool saved = s.ms < kMinSessionMs || appendJournal(s);
   if (s.ms >= kMinPlaceMs) noteBook(s);
+  return saved;
 }
 
 void endSession() {
   if (!cur.active) return;
-  storeSession(cur);
+  const bool saved = storeSession(cur);
+  if (!saved) checkpoint();
   cur = Session{};
+  if (!saved) return;
   const SdIoMutex::Lock sd;
   if (SdMan.exists(kCurrent)) SdMan.remove(kCurrent);
 }
@@ -383,27 +424,80 @@ void recoverSession() {
   s.percent = doc["percent"] | 0.0f;
   s.spine = doc["spine"] | -1;
   s.frac = doc["frac"] | 0.0f;
+  if (s.id.size() == 32 && !s.path.empty() && s.last >= s.start && !storeSession(s)) return;
   SdMan.remove(kCurrent);
-  if (s.id.size() == 32 && !s.path.empty() && s.last >= s.start) storeSession(s);
 }
 
 int countPending() {
-  std::string raw;
-  if (!readAll(kJournal, raw, 1024 * 1024)) return 0;
-  return static_cast<int>(std::count(raw.begin(), raw.end(), '\n'));
+  const SdIoMutex::Lock lock;
+  FsFile f;
+  if (!SdMan.openFileForRead("PLK", kJournal, f)) return 0;
+  int count = 0;
+  char buf[512];
+  for (;;) {
+    const int n = f.read(buf, sizeof(buf));
+    if (n <= 0) break;
+    count += static_cast<int>(std::count(buf, buf + n, '\n'));
+  }
+  f.close();
+  return count;
+}
+
+// Copy the current tail, including any appends while the request was in flight.
+// Server upserts are idempotent. On any I/O error prefer a retry to losing data.
+bool acknowledgeJournal(const size_t prefix, const std::string& rejected) {
+  if (!prefix) return true;
+  const SdIoMutex::Lock lock;
+  if (!rejected.empty()) {
+    FsFile bad = SdMan.open(kBadJournal, O_WRONLY | O_CREAT | O_APPEND);
+    if (!bad) return false;
+    const bool ok = bad.write(reinterpret_cast<const uint8_t*>(rejected.data()), rejected.size()) == rejected.size();
+    bad.close();
+    if (!ok) return false;
+  }
+  FsFile source;
+  if (!SdMan.openFileForRead("PLK", kJournal, source)) return false;
+  const size_t size = source.fileSize();
+  if (SdMan.exists(kOldJournal) && !SdMan.remove(kOldJournal)) { source.close(); return false; }
+  if (prefix >= size) { source.close(); return prefix == size && SdMan.remove(kJournal); }
+  const auto tmp = std::string(kJournal) + ".tmp";
+  FsFile tail;
+  if (!SdMan.openFileForWrite("PLK", tmp.c_str(), tail)) { source.close(); return false; }
+  uint8_t buf[1024];
+  size_t offset = 0;
+  while (offset < size) {
+    const int n = source.read(buf, std::min(sizeof(buf), size - offset));
+    if (n <= 0) break;
+    const size_t skip = offset < prefix ? std::min<size_t>(n, prefix - offset) : 0;
+    if (skip < size_t(n) && tail.write(buf + skip, n - skip) != size_t(n) - skip) break;
+    offset += n;
+  }
+  source.close();
+  tail.close();
+  if (offset != size || !SdMan.openFileForRead("PLK", tmp.c_str(), tail)) return false;
+  const bool verified = tail.fileSize() == size - prefix;
+  tail.close();
+  if (!verified || !SdMan.rename(kJournal, kOldJournal)) return false;
+  if (!SdMan.rename(tmp.c_str(), kJournal)) {
+    SdMan.rename(kOldJournal, kJournal);
+    return false;
+  }
+  SdMan.remove(kOldJournal);
+  return true;
 }
 
 // --- HTTP -----------------------------------------------------------------------------
 
 #if defined(POLKA_HOST_TEST)
 int httpRequest(const char* method, const std::string& path, const std::string* body, std::string* out,
-                const bool auth, FsFile* file = nullptr, size_t* received = nullptr, int = 0) {
+                const bool auth, FsFile* file = nullptr, size_t* received = nullptr, int = 0, const SleepBudget* = nullptr) {
   return hostHttp(method, path, body, out, auth ? cfg.token : std::string(), file, received);
 }
 uint32_t randomNumber() { return hostNow() * 2654435761u; }
 void setClockFromSite(uint32_t) {}
 #elif !defined(SIMULATOR)
 struct HttpCtx {
+  const SleepBudget* budget = nullptr;
   std::string* body = nullptr;
   FsFile* file = nullptr;
   size_t received = 0;
@@ -414,6 +508,10 @@ esp_err_t onHttp(esp_http_client_event_t* event) {
   if (event->event_id != HTTP_EVENT_ON_DATA || !event->data || event->data_len <= 0) return ESP_OK;
   auto* ctx = static_cast<HttpCtx*>(event->user_data);
   if (!ctx) return ESP_OK;
+  if (ctx->budget && !ctx->budget->remaining()) {
+    ctx->failed = true;
+    return ESP_FAIL;
+  }
   // Only the body of the final answer is wanted (not that of a redirect or an error page
   // when a file is being saved).
   const int status = esp_http_client_get_status_code(event->client);
@@ -442,7 +540,7 @@ esp_err_t onHttp(esp_http_client_event_t* event) {
 
 /** One request to the card's site. Returns the HTTP status, or -1 when there was no answer. */
 int httpRequest(const char* method, const std::string& path, const std::string* body, std::string* out,
-                const bool auth, FsFile* file = nullptr, size_t* received = nullptr, const int timeoutMs = 20000) {
+                const bool auth, FsFile* file = nullptr, size_t* received = nullptr, const int timeoutMs = 20000, const SleepBudget* budget = nullptr) {
   const std::string url = cfg.server + path;
   HttpCtx ctx;
   ctx.body = out;
@@ -453,7 +551,9 @@ int httpRequest(const char* method, const std::string& path, const std::string* 
   conf.url = url.c_str();
   conf.event_handler = onHttp;
   conf.user_data = &ctx;
-  conf.timeout_ms = timeoutMs;
+  ctx.budget = budget;
+  conf.timeout_ms = budget ? std::min(timeoutMs, budget->remaining()) : timeoutMs;
+  if (conf.timeout_ms < 100) return -1;
   conf.crt_bundle_attach = esp_crt_bundle_attach;
   conf.keep_alive_enable = false;
   conf.buffer_size = 4096;
@@ -511,7 +611,7 @@ void setClockFromSite(const uint32_t serverTime) {
 }
 #else
 int httpRequest(const char*, const std::string&, const std::string*, std::string*, bool, FsFile* = nullptr,
-                size_t* = nullptr, int = 0) {
+                size_t* = nullptr, int = 0, const SleepBudget* = nullptr) {
   return -1;
 }
 uint32_t randomNumber() { return static_cast<uint32_t>(millis()) * 2654435761u; }
@@ -664,6 +764,7 @@ struct Outgoing {
   std::vector<std::pair<std::string, std::string>> quoteHashes;  ///< book id → hash of its highlights sent
   std::vector<std::string> quotesChecked;                    ///< books whose highlights were looked at
   std::vector<std::string> markIds;                          ///< books whose rating or line was sent
+  size_t journalBytes = 0;
   size_t sessionLines = 0;                                   ///< journal lines sent
   std::string booksHash;
   bool booksSent = false;
@@ -777,26 +878,47 @@ int indexBooks(JsonDocument& books) {
   return added;
 }
 
-void buildBody(JsonDocument& books, JsonDocument& body, Outgoing& out, std::string& journalRest) {
+bool buildBody(JsonDocument& books, JsonDocument& body, Outgoing& out, std::string& rejectedLines, bool light) {
   const SdIoMutex::Lock sd;
   describeDevice(body["device"].to<JsonObject>());
 
-  // reading sessions
-  std::string journal;
-  readAll(kJournal, journal, 1024 * 1024);
+  // Stream a bounded prefix. A short read or an oversized damaged line leaves
+  // the original untouched. A damaged ordinary line is retained separately.
   JsonArray sessions = body["sessions"].to<JsonArray>();
-  size_t pos = 0;
-  while (pos < journal.size() && out.sessionLines < kMaxSessionsPerSync) {
-    size_t end = journal.find('\n', pos);
-    if (end == std::string::npos) end = journal.size();
-    JsonDocument line;
-    if (deserializeJson(line, journal.data() + pos, end - pos) == DeserializationError::Ok && line.is<JsonObject>()) {
-      sessions.add(line.as<JsonObject>());
+  if (SdMan.exists(kOldJournal) && !SdMan.exists(kJournal)) return false;
+  if (SdMan.exists(kJournal)) {
+    FsFile f;
+    if (!SdMan.openFileForRead("PLK", kJournal, f)) return false;
+    const size_t size = f.fileSize();
+    std::string line;
+    char buf[512];
+    bool ok = true;
+    while (out.journalBytes < size && out.sessionLines < kMaxSessionsPerSync && ok) {
+      const int n = f.read(buf, std::min(sizeof(buf), size - out.journalBytes));
+      if (n <= 0) { ok = false; break; }
+      for (int i = 0; i < n && out.sessionLines < kMaxSessionsPerSync; ++i) {
+        line += buf[i];
+        ++out.journalBytes;
+        if (line.size() > 4096) { ok = false; break; }
+        if (buf[i] != '\n' && out.journalBytes != size) continue;
+        JsonDocument row;
+        const auto err = deserializeJson(row, line);
+        if (err == DeserializationError::NoMemory) { ok = false; break; }
+        const char* id = row["b"] | "";
+        if (!err && std::strlen(id) == 32 && std::strspn(id,"0123456789abcdefABCDEF") == 32 &&
+            (row["s"] | 0U) > 0 && row["sec"].is<uint32_t>()) {
+          if (!sessions.add(row.as<JsonObject>())) { ok = false; break; }
+        } else {
+          if (rejectedLines.size() + line.size() > 32768) { ok = false; break; }
+          rejectedLines += line;
+        }
+        line.clear();
+        ++out.sessionLines;
+      }
     }
-    ++out.sessionLines;
-    pos = end + 1;
+    f.close();
+    if (!ok) return false;
   }
-  journalRest = pos < journal.size() ? journal.substr(pos) : "";
   if (sessions.size() == 0) body.remove("sessions");
 
   // the books this reader knows, their progress and places
@@ -813,16 +935,18 @@ void buildBody(JsonDocument& books, JsonDocument& body, Outgoing& out, std::stri
       const char* id = kv.key().c_str();
       if (std::strlen(id) == 32 && *(kv.value()["p"] | "")) out.listIds.push_back(id);
     }
-    JsonObject section = body["books"].to<JsonObject>();
-    section["hash"] = out.booksHash;
-    // a long list goes in parts: the first here, the rest right after (see sendListParts)
-    const size_t parts = (out.listIds.size() + kMaxBooksPerSync - 1) / kMaxBooksPerSync;
-    if (parts > 1) {
-      section["part"] = 1;
-      section["parts"] = parts;
+    if (!light || out.listIds.size() <= kMaxBooksPerSync) {
+      JsonObject section = body["books"].to<JsonObject>();
+      section["hash"] = out.booksHash;
+      // a long list goes in parts: the first here, the rest right after (see sendListParts)
+      const size_t parts = (out.listIds.size() + kMaxBooksPerSync - 1) / kMaxBooksPerSync;
+      if (parts > 1) {
+        section["part"] = 1;
+        section["parts"] = parts;
+      }
+      list = section["list"].to<JsonArray>();
+      out.booksSent = true;
     }
-    list = section["list"].to<JsonArray>();
-    out.booksSent = true;
   }
   JsonArray progress = body["progress"].to<JsonArray>();
   JsonArray positions = body["positions"].to<JsonArray>();
@@ -833,7 +957,7 @@ void buildBody(JsonDocument& books, JsonDocument& body, Outgoing& out, std::stri
     JsonObject b = kv.value().as<JsonObject>();
     const char* path = b["p"] | "";
     if (id.size() != 32 || !*path) continue;
-    if (sendList && list.size() < kMaxBooksPerSync) addListItem(list, id, b);
+    if (out.booksSent && list.size() < kMaxBooksPerSync) addListItem(list, id, b);
     const uint32_t t = b["t"] | 0U;
     if (t > (b["st"] | 0U) && !legacyEcho(b)) {
       const float percent = b["pc"] | 0.0f;
@@ -877,6 +1001,7 @@ void buildBody(JsonDocument& books, JsonDocument& body, Outgoing& out, std::stri
       }
       out.markIds.push_back(id);
     }
+    if (light) continue;  // keep quote flags for a full exchange
     if ((b["hn"] | 0) != 0 && (b["sp"] | 0) < 0) {
       out.quotesChecked.push_back(id);  // no chapters: Inx Pro keeps no highlights for it
     } else if ((b["hn"] | 0) != 0 && highlights.size() < 20 && SdMan.exists(path)) {
@@ -900,6 +1025,7 @@ void buildBody(JsonDocument& books, JsonDocument& body, Outgoing& out, std::stri
   if (marks.size() == 0) body.remove("marks");
   body["positions_since"] = cfg.positionsSince;
   body["marks_since"] = cfg.marksSince;
+  return true;
 }
 
 /** The parts of a long book list after the first. False when one did not go through. */
@@ -939,13 +1065,8 @@ int sendListParts(JsonDocument& books, const Outgoing& out, JsonDocument& lastRe
 }
 
 /** The server took everything: nothing of it is sent again. */
-void markSent(JsonDocument& books, const Outgoing& out, const std::string& journalRest) {
+void markSent(JsonDocument& books, const Outgoing& out) {
   const SdIoMutex::Lock sd;
-  if (journalRest.empty()) {
-    if (SdMan.exists(kJournal)) SdMan.remove(kJournal);
-  } else {
-    writeAll(kJournal, journalRest);
-  }
   for (const auto& id : out.placeIds) {
     JsonObject b = books[id].as<JsonObject>();
     if (!b.isNull()) b["st"] = b["t"] | 0U;
@@ -962,7 +1083,6 @@ void markSent(JsonDocument& books, const Outgoing& out, const std::string& journ
     JsonObject b = books[id].as<JsonObject>();
     if (!b.isNull()) b.remove("mn");
   }
-  if (out.booksSent) cfg.booksHash = out.booksHash;
 }
 
 /**
@@ -1184,13 +1304,13 @@ void updateHomeRecent(JsonDocument& books) {
 #endif
 
 /** The card's shared numbers and quotes, kept for the Polka screen and the sleep screen. */
-uint32_t fetchCardData(bool& gotReading) {
+uint32_t fetchCardData(bool& gotReading, bool light, const SleepBudget* budget) {
   gotReading = false;
   uint32_t latest = 0;
   std::string body;
   char path[64];
   snprintf(path, sizeof(path), "/api/device/reading?tz=%d", SETTINGS.getTimeZoneOffsetMinutes());
-  if (httpRequest("GET", path, nullptr, &body, true) == 200) {
+  if (httpRequest("GET", path, nullptr, &body, true, nullptr, nullptr, light ? 4000 : 20000, budget) == 200) {
     JsonDocument doc;
     if (deserializeJson(doc, body) == DeserializationError::Ok && (doc["ok"] | false)) {
       const SdIoMutex::Lock guard;
@@ -1200,7 +1320,7 @@ uint32_t fetchCardData(bool& gotReading) {
       }
     }
   }
-  if (httpRequest("GET", "/api/device/quotes?limit=8", nullptr, &body, true) == 200) {
+  if ((!light || cfg.sleepQuote) && httpRequest("GET", "/api/device/quotes?limit=8", nullptr, &body, true, nullptr, nullptr, light ? 3000 : 20000, budget) == 200) {
     JsonDocument doc;
     if (deserializeJson(doc, body) == DeserializationError::Ok && (doc["ok"] | false)) writeAll(kQuotes, body);
   }
@@ -1600,7 +1720,7 @@ Result pairPoll(const PairTicket& ticket, std::string& error) {
   forgetCardFiles();  // another card's books and places are not this card's
   cfg.token = token;
   cfg.card = doc["card"] | 0;
-  cfg.lastSync = 0;
+  cfg.lastSync = cfg.lastFull = cfg.lastAuto = 0;
   cfg.recentSnapshot = 0;
   cfg.recentPending = false;
   cfg.positionsSince = 0;
@@ -1622,7 +1742,7 @@ void unlink(const bool tellServer) {
   cur = Session{};
   cfg.token.clear();
   cfg.card = 0;
-  cfg.lastSync = 0;
+  cfg.lastSync = cfg.lastFull = cfg.lastAuto = 0;
   cfg.recentSnapshot = 0;
   cfg.recentPending = false;
   cfg.positionsSince = 0;
@@ -1636,7 +1756,7 @@ void unlink(const bool tellServer) {
 
 // --- Public: sync ---------------------------------------------------------------------------
 
-Result sync(const Progress& progress, SyncReport& report) {
+static Result syncInternal(const Progress& progress, SyncReport& report, const bool light, const SleepBudget* budget = nullptr) {
   loadConfig();
   if (cfg.token.empty()) {
     report.error = "Читалка не подключена к билету.";
@@ -1655,7 +1775,7 @@ Result sync(const Progress& progress, SyncReport& report) {
     report.error = "Не удалось прочитать каталог на карте памяти.";
     return Result::Failed;
   }
-  if (indexBooks(books) > 0) {
+  if (!light && indexBooks(books) > 0) {
     trimBooks(books);
     if (!writeJson(kBooks, books)) {
       report.error = "Не удалось сохранить каталог на карте памяти.";
@@ -1664,10 +1784,13 @@ Result sync(const Progress& progress, SyncReport& report) {
   }
   std::string payload;
   Outgoing out;
-  std::string journalRest;
+  std::string rejectedLines;
   {
     JsonDocument body(catalogAllocator());
-    buildBody(books, body, out, journalRest);
+    if (!buildBody(books, body, out, rejectedLines, light)) {
+      report.error = "Не прочитан журнал. Проверьте карту памяти.";
+      return Result::Failed;
+    }
     if (out.booksSent) body["positions_since"] = 0;
     if (body.overflowed()) { report.error = errorLine(NoMemory, ""); return Result::Failed; }
     report.sessions = body["sessions"].is<JsonArray>() ? static_cast<int>(body["sessions"].size()) : 0;
@@ -1677,7 +1800,7 @@ Result sync(const Progress& progress, SyncReport& report) {
 
   if (progress) progress("Отправляю на сайт…");
   std::string answer;
-  const int status = httpRequest("POST", "/api/device/sync", &payload, &answer, true, nullptr, nullptr, 30000);
+  const int status = httpRequest("POST", "/api/device/sync", &payload, &answer, true, nullptr, nullptr, light ? 7000 : 30000, budget);
   payload.clear();
   payload.shrink_to_fit();
   if (status == 401) {
@@ -1706,22 +1829,50 @@ Result sync(const Progress& progress, SyncReport& report) {
       return sent < 0 ? Result::NoNetwork : Result::Failed;
     }
   }
-  markSent(books, out, journalRest);
+  // Apply pages in memory before advancing either the cursor or the local journal.
+  report.places = applyPlaces(books, reply["positions"].as<JsonArrayConst>());
+  report.places += applyPlaces(books, finalPart["positions"].as<JsonArrayConst>());
+  std::string after = (finalPart.isNull() ? reply : finalPart)["positions_next"] | "";
+  bool moreLater = false;
+  for (int page = 0; !after.empty(); ++page) {
+    if (light) { moreLater = true; break; }
+    if (stopWork.load() || page >= 1000) { report.error = "Обмен прерван."; return Result::Failed; }
+    JsonDocument request;
+    request["positions_since"] = out.booksSent ? 0 : cfg.positionsSince;
+    request["positions_after"] = after;
+    std::string data, response;
+    serializeJson(request, data);
+    const int code = httpRequest("POST", "/api/device/sync", &data, &response, true);
+    JsonDocument next(catalogAllocator());
+    if (code != 200 || deserializeJson(next, response) || !(next["ok"] | false) || !next["positions"].is<JsonArray>()) {
+      report.error = "Не все места получены. Повторите обмен.";
+      return Result::Failed;
+    }
+    report.places += applyPlaces(books, next["positions"].as<JsonArrayConst>());
+    const std::string cursor = next["positions_next"] | "";
+    if (cursor == after) { report.error = "Повтор страницы обмена."; return Result::Failed; }
+    after = cursor;
+  }
+  markSent(books, out);
   const uint32_t serverTime = reply["time"] | 0U;
   setClockFromSite(serverTime);
   // One second back: the site answers with places it received *after* the given second, and
   // a place another device sent within this very second would otherwise never come. A place
   // that comes twice is harmless (see applyPlaces).
-  if (serverTime >= kClockValid) cfg.positionsSince = serverTime - 1;
   if (reply["card"].is<int>()) cfg.card = reply["card"] | cfg.card;
-  report.places = applyPlaces(books, reply["positions"].as<JsonArrayConst>());
-  report.places += applyPlaces(books, finalPart["positions"].as<JsonArrayConst>());
   applyMarks(books, reply["marks"].as<JsonArrayConst>());
   if (!writeJson(kBooks, books)) { report.error = "Не удалось сохранить места чтения."; return Result::Failed; }
-  if (out.booksSent) cfg.recentPending = true;
+  if (moreLater) cfg.positionsSince = 0;
+  else if (serverTime >= kClockValid) cfg.positionsSince = serverTime - 1;
+  if (out.booksSent) { cfg.recentPending = true; cfg.booksHash = out.booksHash; }
+  if (!acknowledgeJournal(out.journalBytes, rejectedLines)) {
+    report.error = "Не удалось сохранить журнал. Повторите обмен.";
+    return Result::Failed;
+  }
   saveConfig();
 
-  report.books = fetchInbox(books, reply["inbox"].as<JsonArrayConst>(), progress);
+  const bool pendingFiles = light && reply["inbox"].size() > 0;
+  if (!light) report.books = fetchInbox(books, reply["inbox"].as<JsonArrayConst>(), progress);
   if (report.books > 0) {
     cfg.recentPending = true;
     trimBooks(books);
@@ -1731,13 +1882,14 @@ Result sync(const Progress& progress, SyncReport& report) {
   if (!stopWork.load()) {
     if (progress) progress("Получаю статистику билета…");
     bool gotReading = false;
-    const uint32_t latest = fetchCardData(gotReading);
+    const uint32_t latest = fetchCardData(gotReading, light, budget);
     if (!gotReading) {
       report.error = "Чтение отправлено. Статистика билета не получена. Повторите обмен.";
       return Result::Failed;
     }
     if (progress && latest && (cfg.recentPending || latest != cfg.recentSnapshot)) progress("Сверяю недавние книги…");
-    if (!refreshRecentCatalog(books, latest)) {
+    if (light && latest && latest != cfg.recentSnapshot) cfg.recentPending = true;
+    if (!light && !refreshRecentCatalog(books, latest)) {
       report.error = "Обмен прошёл. Не удалось получить всю историю чтения. Повторите обновление.";
       return Result::Failed;
     }
@@ -1747,7 +1899,10 @@ Result sync(const Progress& progress, SyncReport& report) {
   }
 
   cfg.lastSync = nowUnix() >= kClockValid ? nowUnix() : serverTime;
+  if (!light) cfg.lastFull = cfg.lastSync;
   cfg.lastResult = reportLine(report);
+  if (pendingFiles) cfg.lastResult += ". Есть книги. Нажмите «Синхронизировать».";
+  if (!rejectedLines.empty()) cfg.lastResult += ". Проверьте journal-recovery.jsonl.";
   saveConfig();
 #if defined(ARDUINO_ARCH_ESP32)
   INX_SERIAL.printf("[%lu] [Polka] sync ok index=%u positions=%d sessions=%d\n", millis(),
@@ -1840,13 +1995,17 @@ Result libraryFetch(const LibraryBook& book, std::string& savedPath, std::string
   return Result::Ok;
 }
 
+Result sync(const Progress& progress, SyncReport& report) {
+  return syncInternal(progress, report, false);
+}
+
 bool syncBeforeSleep(GfxRenderer& renderer) {
   (void)renderer;
   loadConfig();
   if (cfg.token.empty() || !cfg.autoSync) return false;
   endSession();
   const uint32_t now = nowUnix();
-  if (now < kClockValid || (cfg.lastAuto != 0 && now < cfg.lastAuto + kAutoSyncEverySec)) return false;
+  if (now < kClockValid || (cfg.lastAuto && now >= cfg.lastAuto && now - cfg.lastAuto < kAutoSyncEverySec)) return false;
   {
     const SdIoMutex::Lock sd;
     if (!SdMan.exists(kJournal)) return false;  // nothing was read since the last sync
@@ -1856,7 +2015,9 @@ bool syncBeforeSleep(GfxRenderer& renderer) {
   const auto& known = WIFI_STORE.getCredentials();
   if (known.empty()) return false;
   cfg.lastAuto = now;
+  saveConfig(); // retain failed attempts across deep sleep
 
+  const SleepBudget budget;
   const bool wasConnected = WiFi.status() == WL_CONNECTED;
   if (!wasConnected) {
     WiFi.mode(WIFI_STA);
@@ -1878,12 +2039,15 @@ bool syncBeforeSleep(GfxRenderer& renderer) {
     }
     WiFi.begin(best->ssid.c_str(), best->password.c_str());
     const unsigned long started = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - started < 10000) delay(100);
+    while (WiFi.status() != WL_CONNECTED && millis() - started < 6000 && budget.remaining()) delay(100);
   }
   bool synced = false;
-  if (WiFi.status() == WL_CONNECTED) {
+  if (WiFi.status() == WL_CONNECTED && budget.remaining()) {
     SyncReport report;
-    synced = sync(nullptr, report) == Result::Ok;
+    // Use an already connected network for a daily full refresh. Never initiate
+    // a large book transfer just because auto-sync woke the radio.
+    const bool full = wasConnected && (!cfg.lastFull || (now >= cfg.lastFull && now - cfg.lastFull >= 86400));
+    synced = syncInternal(nullptr, report, !full, full ? nullptr : &budget) == Result::Ok;
   }
   if (!wasConnected) {
     WiFi.disconnect(true);

@@ -242,7 +242,7 @@ class EpubActivity final : public ActivityWithSubactivity {
    * @param currentPage Current page number
    * @param pageCount Total pages in current chapter
    */
-  bool saveProgress(int spineIndex, int currentPage, int pageCount, bool saveRecentNow = true);
+  bool saveProgress(int spineIndex, int currentPage, int pageCount, bool saveRecentNow = true, const uint32_t* anchor = nullptr);
 
   /**
    * Loads progress from file using BookProgress handler.
