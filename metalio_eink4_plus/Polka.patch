@@ -1,12 +1,21 @@
 diff --git a/USER_GUIDE.md b/USER_GUIDE.md
-index df1629d..c4b9b75 100644
+index fcc6694..734a866 100644
 --- a/USER_GUIDE.md
 +++ b/USER_GUIDE.md
+@@ -373,7 +373,7 @@ Side buttons, and Taps and gestures where supported by the device. See the
+ 
+ - **Refresh Library** (**Settings → Library**): Rescan the SD card for books while preserving the arrival history of books already in the index.
+ 
+-- **Check for updates**: Check for Crosspoint firmware updates over Wi-Fi. Firmware can also be updated without a USB connection by placing a `firmware.bin` file on the SD card. Neither option is available on the BOOX Picco, which is updated over USB.
++- **Polka update via Wi-Fi**: See [Signed Polka updates](#signed-polka-updates). The first installation on compatible CrossPoint uses SD Card Firmware Update.
+ 
+ - **Plugins** (**Settings → Connectivity**): Enable or disable SD-card plugins. Clean installs start disabled; upgrades with existing plugins are kept enabled automatically. Disabling plugins leaves all plugin files on the SD card but stops plugin discovery and execution until they are enabled again.
+   - Enabling plugins immediately adds **Plugins** to the Home screen, even when no plugins are installed yet. Sideloaded SD-card plugins work without Plugin Hub.
 @@ -572,6 +572,14 @@ If you use the HTTPS listener, use `https://<server-ip>:7200` (`curl -k` only fo
  
  ##### Syncing While Reading
  
-+**Polka build for X3 and X4.** To enable automatic EPUB progress, use the YBX reader credentials with
++**Polka beta for X3, X4 and Metalio E-Ink4 / Plus.** To enable automatic EPUB progress, use the YBX reader credentials with
 +`https://sync.ybx.app`, KOSync, binary matching, Smart Sync and Sync on Sleep. Leave custom headers
 +empty and turn off metadata and clipping sync. Opening tries one saved Wi-Fi network, preferring the last one used. This may
 +take a few seconds. A later YBX percentage moves you to approximately that page. Without a connection
@@ -17,12 +26,12 @@ index df1629d..c4b9b75 100644
  Once any of the options above is set up, press **Confirm** while reading to open the reader menu, then select **Sync Progress**. Alternatively, set **Settings -> Controls -> Front buttons -> Menu long press** to **CrossPoint Sync** and hold Confirm to launch sync directly.
  
  - **Sync Clippings** is off by default. Enable it only for a compatible CrossPoint Sync server; manual **Sync Progress** then uploads and downloads this book’s clippings too. Leave it off for ordinary KOSync servers.
-@@ -842,3 +850,28 @@ If the book does not open or the problem continues, use Settings → Reader →
- If `settings.json` causes the problem, move only `/.crosspoint/settings.json` from the SD card to your computer. This resets device configuration to the defaults. If `state.json` causes the problem, move only `/.crosspoint/state.json` to your computer. This resets startup state, including which book CrossPoint opens on startup. Restart the device after you move the affected file.
+@@ -840,3 +848,43 @@ Press **Ctrl-C** or close the graph window to exit.
+ If the device is stuck in a bootloop, press and release the Reset button. Then, press and hold on to the configured Back button and the Power Button to boot to the Home Screen.
  
- Do not delete the `.crosspoint` directory. That folder also holds your bookmarks, clippings, and device settings.
+ There can be issues with broken cache or config. In this case, delete the `.crosspoint` directory on your SD card (or consider deleting only `settings.json`, `state.json`, or `epub_*` cache directories in the `.crosspoint/` folder).
 +
-+### Polka beta for X3 and X4
++### Polka beta for X3, X4 and Metalio E-Ink4 / Plus
 +
 +Open **Settings → Library → Polka**. Select Text layout to cycle through Compact,
 +Regular, Large and the settings in effect when you entered this screen. Each
@@ -46,11 +55,35 @@ index df1629d..c4b9b75 100644
 +read today. One minute qualifies a reading day for the streak and average. The screen reads the last
 +128 KiB of the local session log when opened. It flags partial history, makes
 +no network request and leaves the full log and upload queue intact.
++
++### Signed Polka updates
++
++After the first manual installation, choose Settings → System → Polka update via Wi-Fi.
++Select a network with Internet access. This checks the separate Polka beta channel
++for the detected board. X3 and X4 share the x4 channel. Metalio E-Ink4 and E-Ink4
++Plus have different channels. No account or reader token is needed.
++Cancel is preselected. Charge the reader to at least 30% and select Update
++to install a newer signed version. Leave power connected until restart.
++The OTA slot is selected only after the download matches the signed size,
++hash, board and chip. A failed check leaves the current boot target in place.
++This procedure does not apply to stock firmware or to the X4 Pro.
++
++If the time is unavailable, connect to a network with Internet access and retry.
++On E-Ink4 Plus, use only a QIO-compatible board with a matching ESP-IDF 6.1.0 (94639ab7251) bootloader. Neither an SD application image nor OTA replaces the bootloader. Stop if unsure.
 diff --git a/lib/I18n/translations/english.yaml b/lib/I18n/translations/english.yaml
-index 0fe7f17..90a2e44 100644
+index 22bc34d..6cc4397 100644
 --- a/lib/I18n/translations/english.yaml
 +++ b/lib/I18n/translations/english.yaml
-@@ -690,3 +690,30 @@ STR_TAPS_AND_GESTURES: "Taps and gestures"
+@@ -181,7 +181,7 @@ STR_REMOVE_READ_FROM_RECENTS: "Clear Read Books from Recent List"
+ STR_MOVE_FINISHED_TO_READ: "Move Finished Books to Read Folder"
+ STR_REFRESH_FREQ: "Refresh Frequency"
+ STR_KOREADER_SYNC: "CrossPoint Sync"
+-STR_CHECK_UPDATES: "Check for Updates"
++STR_CHECK_UPDATES: "Polka update via Wi-Fi"
+ STR_LANGUAGE: "Language"
+ STR_KEYBOARD_LAYOUTS: "Keyboard Layouts"
+ STR_ABOUT: "About"
+@@ -690,3 +690,32 @@ STR_TAPS_AND_GESTURES: "Taps and gestures"
  STR_PAGE_TURN_LONG_PRESS: "Page turn long press"
  
  STR_POWER_DOUBLE_CLICK: "Double click"
@@ -81,11 +114,22 @@ index 0fe7f17..90a2e44 100644
 +STR_POLKA_STREAK: "Streak / 30"
 +STR_POLKA_SESSIONS: "Sessions / 30 days"
 +STR_POLKA_UNTITLED: "Untitled"
++STR_POLKA_CHARGE: "Check charge (30% minimum)"
++STR_POLKA_TIME_RETRY: "Check time and Wi-Fi"
 diff --git a/lib/I18n/translations/russian.yaml b/lib/I18n/translations/russian.yaml
-index 1f784c5..869f8f2 100644
+index 1f784c5..073d7b6 100644
 --- a/lib/I18n/translations/russian.yaml
 +++ b/lib/I18n/translations/russian.yaml
-@@ -676,3 +676,30 @@ STR_BT_CONNECTED_TO: "Подключено: %s"
+@@ -181,7 +181,7 @@ STR_REMOVE_READ_FROM_RECENTS: "Убирать прочитанные из нед
+ STR_MOVE_FINISHED_TO_READ: "Прочитанные — в папку Read"
+ STR_REFRESH_FREQ: "Частота обновления"
+ STR_KOREADER_SYNC: "CrossPoint Sync"
+-STR_CHECK_UPDATES: "Проверить обновления"
++STR_CHECK_UPDATES: "Обновить Полку по Wi-Fi"
+ STR_LANGUAGE: "Язык"
+ STR_KEYBOARD_LAYOUTS: "Раскладки клавиатуры"
+ STR_ABOUT: "Об устройстве"
+@@ -676,3 +676,32 @@ STR_BT_CONNECTED_TO: "Подключено: %s"
  STR_BT_LOW_MEMORY: "Bluetooth: недостаточно памяти"
  STR_BT_HOLD: "удерж."
  STR_BT_MAPPING_CLEARED: "Назначение сброшено"
@@ -116,6 +160,8 @@ index 1f784c5..869f8f2 100644
 +STR_POLKA_STREAK: "Дней подряд из 30"
 +STR_POLKA_SESSIONS: "Сеансов за 30 дней"
 +STR_POLKA_UNTITLED: "Без названия"
++STR_POLKA_CHARGE: "Проверьте заряд (от 30%)"
++STR_POLKA_TIME_RETRY: "Проверьте время и Wi-Fi"
 diff --git a/lib/KOReaderSync/KOReaderCredentialStore.h b/lib/KOReaderSync/KOReaderCredentialStore.h
 index f44695a..27d4832 100644
 --- a/lib/KOReaderSync/KOReaderCredentialStore.h
@@ -129,7 +175,7 @@ index f44695a..27d4832 100644
    // Server protocol/capability profile.
    void setServerType(KOReaderServerType type);
 diff --git a/lib/KOReaderSync/KOReaderSyncClient.cpp b/lib/KOReaderSync/KOReaderSyncClient.cpp
-index a454fc7..6b66efe 100644
+index baa66bc..7554654 100644
 --- a/lib/KOReaderSync/KOReaderSyncClient.cpp
 +++ b/lib/KOReaderSync/KOReaderSyncClient.cpp
 @@ -1,8 +1,10 @@
@@ -143,7 +189,7 @@ index a454fc7..6b66efe 100644
  #include <SecureHttpClient.h>
  
  #include <string>
-@@ -23,6 +25,31 @@ constexpr char DEVICE_NAME[] = "CrossPoint";
+@@ -22,6 +24,31 @@ constexpr char DEVICE_NAME[] = "CrossPoint";
  constexpr uint32_t MIN_FREE_FOR_TLS = 35000;
  constexpr uint32_t MIN_BLOCK_FOR_TLS = 20000;
  
@@ -175,7 +221,7 @@ index a454fc7..6b66efe 100644
  // Apply the shared KOSync auth headers after begin(). x-auth-* is the native
  // KOSync scheme; Basic auth is added for Calibre-Web-Automated compatibility.
  void applyAuthHeaders(freeink::SecureHttpClient& http) {
-@@ -66,7 +93,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
+@@ -65,7 +92,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
    if (insufficientHeap()) return LOW_MEMORY;
  
    freeink::SecureHttpClient http;
@@ -184,7 +230,7 @@ index a454fc7..6b66efe 100644
    if (!http.begin(url)) {
      LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
      return NETWORK_ERROR;
-@@ -106,7 +133,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::createUser() {
+@@ -105,7 +132,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::createUser() {
    serializeJson(doc, body);
  
    freeink::SecureHttpClient http;
@@ -193,7 +239,7 @@ index a454fc7..6b66efe 100644
    if (!http.begin(url)) {
      LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
      return NETWORK_ERROR;
-@@ -134,20 +161,40 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
+@@ -133,20 +160,40 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
      return NO_CREDENTIALS;
    }
  
@@ -238,7 +284,7 @@ index a454fc7..6b66efe 100644
    lastHttpCode = httpCode;
  
    LOG_DBG("KOSync", "Get progress response: %d", httpCode);
-@@ -168,7 +215,8 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
+@@ -167,7 +214,8 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
  
    if (httpCode >= 200 && httpCode < 300) {
      JsonDocument doc;
@@ -248,7 +294,7 @@ index a454fc7..6b66efe 100644
      http.end();
  
      if (error) {
-@@ -176,6 +224,12 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
+@@ -175,6 +223,12 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
        return JSON_ERROR;
      }
  
@@ -260,8 +306,8 @@ index a454fc7..6b66efe 100644
 +    }
      outProgress.document = documentHash;
      outProgress.progress = doc["progress"].as<std::string>();
-     normalizeEpubBodies(outProgress.progress);
-@@ -253,7 +307,13 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
+     outProgress.percentage = doc["percentage"].as<float>();
+@@ -250,7 +304,13 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
        }
      }
    }
@@ -276,7 +322,7 @@ index a454fc7..6b66efe 100644
    doc["percentage"] = progress.percentage;
    doc["device"] = DEVICE_NAME;
    doc["device_id"] = DEVICE_ID;
-@@ -276,7 +336,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
+@@ -273,7 +333,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
    LOG_DBG("KOSync", "Request body: %s", body.c_str());
  
    freeink::SecureHttpClient http;
@@ -285,7 +331,7 @@ index a454fc7..6b66efe 100644
    if (!http.begin(url)) {
      LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
      return NETWORK_ERROR;
-@@ -284,7 +344,16 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
+@@ -281,7 +341,16 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
    applyCustomHeaders(http);
    applyAuthHeaders(http);
    http.addHeader("Content-Type", "application/json");
@@ -304,7 +350,7 @@ index a454fc7..6b66efe 100644
    lastHttpCode = httpCode;
  
 diff --git a/platformio.ini b/platformio.ini
-index 41c17f3..d0634a5 100644
+index c8b2b4d..2480749 100644
 --- a/platformio.ini
 +++ b/platformio.ini
 @@ -4,7 +4,7 @@ build_cache_dir = .cache
@@ -312,10 +358,10 @@ index 41c17f3..d0634a5 100644
  
  [crosspoint]
 -version = 2.1.0
-+version = 2.1.0-polka.2
++version = 2.1.0-polka.3
  
  [base]
- platform = https://github.com/pioarduino/platform-espressif32/releases/download/55.03.311/platform-espressif32.zip
+ platform = https://github.com/pioarduino/platform-espressif32/releases/download/55.03.312-1/platform-espressif32.zip
 @@ -108,6 +108,9 @@ build_flags =
  # SP_SMALL trades the large precomputed point tables for smaller flash.
    -DWOLFSSL_HAVE_SP_ECC
@@ -326,8 +372,23 @@ index 41c17f3..d0634a5 100644
  # Arduino-wolfSSL's user_settings.h enables TLS extensions, supported curves,
  # HKDF, and RSA-PSS when WOLFSSL_TLS13 is set. Do not repeat those defines here:
  # GCC reports every library translation unit as a macro redefinition.
+@@ -526,12 +529,11 @@ build_flags =
+   -DUSB_MANUFACTURER=\"CrossPoint\"
+   -DBOARD_HAS_PSRAM
+   -DUSE_BLOCK_DEVICE_INTERFACE=1
+-  -DCROSSPOINT_VERSION=\"${crosspoint.version}-metalio_eink4_plus\"
++  -DCROSSPOINT_VERSION=\"${crosspoint.version}\"
+   ; The S31 GCC defaults C to C23, where bool is a keyword; ricmoo/QRCode typedefs it.
+   -std=gnu17
+   -DENABLE_SERIAL_LOG
+-  -DCROSSPOINT_WAIT_FOR_USB_SERIAL
+-  -DLOG_LEVEL=2
++  -DLOG_LEVEL=1
+ ; s3_nimble_psram.h only reaches a host compiled from source; S31NimbleMemory.cpp
+ ; does that job here.
+ build_unflags =
 diff --git a/src/activities/reader/EpubReaderActivity.cpp b/src/activities/reader/EpubReaderActivity.cpp
-index 40d2a2a..d1e3b29 100644
+index 571bca4..8ff99d4 100644
 --- a/src/activities/reader/EpubReaderActivity.cpp
 +++ b/src/activities/reader/EpubReaderActivity.cpp
 @@ -267,6 +267,7 @@ EpubReaderActivity::~EpubReaderActivity() {
@@ -375,7 +436,7 @@ index 40d2a2a..d1e3b29 100644
    loadLinkStack();
    loadCachedBookmarks();
    if (!CLIPPINGS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub")) {
-@@ -3544,6 +3575,7 @@ void EpubReaderActivity::restoreSavedPosition() {
+@@ -3586,6 +3617,7 @@ void EpubReaderActivity::restoreSavedPosition() {
  void EpubReaderActivity::prepareForSleep() {
    ReaderActivity::prepareForSleep();
    if (!epub || !KOREADER_STORE.getSyncOnSleep() || !KOREADER_STORE.hasCredentials()) return;
@@ -383,7 +444,7 @@ index 40d2a2a..d1e3b29 100644
    // Sync On Sleep runs after this activity is gone, so hand over the position now.
    // ActivityManager already holds the render lock here; taking it again would deadlock.
    CrossPointPosition position = getCurrentPosition();
-@@ -3553,7 +3585,7 @@ void EpubReaderActivity::prepareForSleep() {
+@@ -3595,7 +3627,7 @@ void EpubReaderActivity::prepareForSleep() {
      position = {epub->getSpineItemsCount() - 1, 1, 2};
      position.hasResolvedSpineIndex = true;
    }
@@ -392,6 +453,95 @@ index 40d2a2a..d1e3b29 100644
  }
  
  void EpubReaderActivity::loadCachedBookmarks() {
+diff --git a/src/activities/settings/OtaUpdateActivity.cpp b/src/activities/settings/OtaUpdateActivity.cpp
+index b3e54ad..35b9beb 100644
+--- a/src/activities/settings/OtaUpdateActivity.cpp
++++ b/src/activities/settings/OtaUpdateActivity.cpp
+@@ -1,7 +1,9 @@
+ #include "OtaUpdateActivity.h"
+ 
+ #include <GfxRenderer.h>
++#include <HalPowerManager.h>
+ #include <I18n.h>
++#include <TrustedTime.h>
+ #include <WiFi.h>
+ 
+ #include "MappedInputManager.h"
+@@ -26,11 +28,20 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
+   }
+   requestUpdateAndWait();
+ 
++  // Saved networks can connect before SNTP completes on a cold boot.
++  if (!trustedtime::trustedNow()) trustedtime::syncNow(4500);
++  if (!trustedtime::trustedNow()) {
++    {
++      RenderLock lock(*this);
++      failedDetail = tr(STR_POLKA_TIME_RETRY);
++      state = FAILED;
++    }
++    requestUpdate();
++    return;
++  }
+   const auto res = updater.checkForUpdate();
+-  // NO_UPDATE here means the release carries no firmware asset for this board
+-  // (expected until per-board assets are published) — not a failure.
+   if (res == OtaUpdater::NO_UPDATE) {
+-    LOG_DBG("OTA", "No firmware asset for this board in latest release");
++    LOG_DBG("OTA", "Polka firmware is up to date");
+     {
+       RenderLock lock(*this);
+       state = NO_UPDATE;
+@@ -46,30 +57,22 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
+     return;
+   }
+ 
+-  if (!updater.isUpdateNewer()) {
+-    LOG_DBG("OTA", "No new update available");
+-    {
+-      RenderLock lock(*this);
+-      state = NO_UPDATE;
+-    }
+-    return;
+-  }
+-
+   {
+     RenderLock lock(*this);
+     state = WAITING_CONFIRMATION;
+   }
+   const char* options[] = {tr(STR_CANCEL), tr(STR_UPDATE)};
+-  // Default the selection to Update so the hardware Confirm button installs,
+-  // matching the pre-popup layout (Back = cancel, Confirm = update).
+-  confirmPopup.show(tr(STR_NEW_UPDATE), options, 2, 1, [this](const int idx) {
++  // Installation needs an explicit choice even on a device with physical Confirm.
++  confirmPopup.show(tr(STR_NEW_UPDATE), updater.getLatestVersion().c_str(), options, 2, 0, [this](const int idx) {
+     if (idx == 1) {
+       runUpdateInstall();
+     } else {
+       finish();
+     }
+   });
+-  requestUpdate();
++  // The S31 touch queue may still contain a tap from the network check.
++  requestUpdateAndWait();
++  mappedInput.discardBufferedTouch();
+ }
+ 
+ void OtaUpdateActivity::onEnter() {
+@@ -173,6 +176,14 @@ void OtaUpdateActivity::render(RenderLock&&) {
+ }
+ 
+ void OtaUpdateActivity::runUpdateInstall() {
++  uint16_t percent = 0;
++  if (!powerManager.readBatteryPercentage(percent) || percent < 30) {
++    RenderLock lock(*this);
++    failedDetail = tr(STR_POLKA_CHARGE);
++    state = FAILED;
++    requestUpdate();
++    return;
++  }
+   LOG_DBG("OTA", "New update available, starting download...");
+   {
+     RenderLock lock(*this);
 diff --git a/src/activities/settings/PolkaActivity.cpp b/src/activities/settings/PolkaActivity.cpp
 new file mode 100644
 index 0000000..34abd91
@@ -578,7 +728,7 @@ index 0000000..90a8f56
 +  void nextStyle();
 +};
 diff --git a/src/activities/settings/SettingsActivity.cpp b/src/activities/settings/SettingsActivity.cpp
-index 6e9baac..d67d6e8 100644
+index 437932c..458189c 100644
 --- a/src/activities/settings/SettingsActivity.cpp
 +++ b/src/activities/settings/SettingsActivity.cpp
 @@ -28,12 +28,14 @@
@@ -596,7 +746,7 @@ index 6e9baac..d67d6e8 100644
  #include "activities/network/WifiSelectionActivity.h"
  #include "activities/util/IntervalSelectionActivity.h"
  #include "components/UITheme.h"
-@@ -181,13 +183,16 @@ void SettingsActivity::rebuildSettings() {
+@@ -179,13 +181,16 @@ void SettingsActivity::rebuildSettings() {
      }
    }
  
@@ -614,7 +764,19 @@ index 6e9baac..d67d6e8 100644
    addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
  
    addAction(SettingsSection::Network, StrId::STR_WIFI_NETWORKS, SettingAction::Network);
-@@ -448,6 +453,20 @@ void SettingsActivity::toggleSelectedSetting() {
+@@ -196,10 +201,7 @@ void SettingsActivity::rebuildSettings() {
+   addAction(SettingsSection::Network, StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser);
+   addAction(SettingsSection::Network, StrId::STR_PLUGINS, SettingAction::Plugins);
+ 
+-  // OTA fetches this board's own release asset (see OtaUpdater); boards whose
+-  // asset isn't published yet just report no update available. The Picco's
+-  // stock layout has one app slot (partitions_picco.csv), so it cannot update
+-  // itself either way.
++  // Picco has only one app slot. Polka offers Wi-Fi updates on supported boards with two slots.
+   if (!BoardConfig::isPicco()) {
+     addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
+     addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
+@@ -446,6 +448,20 @@ void SettingsActivity::toggleSelectedSetting() {
        case SettingAction::ClearCache:
          startActivityForResult(std::make_unique<ClearCacheActivity>(renderer, mappedInput), resultHandler);
          break;
@@ -649,10 +811,10 @@ index 8f498cd..1920dc2 100644
    CheckForUpdates,
    SdFirmwareUpdate,
 diff --git a/src/main.cpp b/src/main.cpp
-index 9a853fa..05e8fe8 100644
+index 829cc50..52e3386 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -377,6 +377,7 @@ static bool loadSleepFrameBuffer() {
+@@ -400,6 +400,7 @@ static bool loadSleepFrameBuffer() {
  
  // Set while a sleep is in progress once its WiFi join has failed.
  static bool sleepJoinFailed = false;
@@ -660,7 +822,7 @@ index 9a853fa..05e8fe8 100644
  
  // The saved networks to try at sleep, best first, at most two. One saved
  // network is tried directly. With several, a scan finds which are in range:
-@@ -418,11 +419,15 @@ static std::vector<WifiCredential> pickSleepNetworks() {
+@@ -441,11 +442,15 @@ static std::vector<WifiCredential> pickSleepNetworks() {
  // Bounded by a 10-second deadline per network, two networks at most, and
  // skipped below 20% battery; every reason
  // for not connecting is logged, because sleep itself never reports a failure.
@@ -679,7 +841,7 @@ index 9a853fa..05e8fe8 100644
    // A failed reading is not a low battery: only a known low level skips the join.
    uint16_t battery = 0;
    if (!powerManager.readBatteryPercentage(battery)) {
-@@ -433,9 +438,18 @@ static bool joinWifiForSleep(const bool showPopup) {
+@@ -456,9 +461,18 @@ static bool joinWifiForSleep(const bool showPopup) {
    }
    // Sleep can be the first WiFi use since boot or deep-sleep wake.
    WIFI_STORE.loadFromFile();
@@ -699,7 +861,7 @@ index 9a853fa..05e8fe8 100644
    if (networks.empty()) {
      LOG_INF("SLP", "Sleep WiFi join skipped: no saved network in range");
      return false;
-@@ -453,11 +467,12 @@ static bool joinWifiForSleep(const bool showPopup) {
+@@ -476,11 +490,12 @@ static bool joinWifiForSleep(const bool showPopup) {
      WiFi.disconnect(true, true);
      delay(100);
      WiFi.begin(network.ssid.c_str(), network.password.c_str());
@@ -714,7 +876,7 @@ index 9a853fa..05e8fe8 100644
      LOG_INF("SLP", "Join of %s timed out (status %d)", network.ssid.c_str(), static_cast<int>(WiFi.status()));
    }
    if (WiFi.status() != WL_CONNECTED) return false;
-@@ -468,6 +483,37 @@ static bool joinWifiForSleep(const bool showPopup) {
+@@ -491,6 +506,37 @@ static bool joinWifiForSleep(const bool showPopup) {
    return true;
  }
  
@@ -752,7 +914,7 @@ index 9a853fa..05e8fe8 100644
  constexpr pluginevents::DrainLimits SLEEP_DRAIN_LIMITS{4, 15000};
  
  // Plugin-event delivery on the way into deep sleep. sleep.enter is delivered
-@@ -536,6 +582,7 @@ static void syncBookOnSleep(const bool allowNetwork) {
+@@ -559,6 +605,7 @@ static void syncBookOnSleep(const bool allowNetwork) {
    }
  #endif
    if (!joinWifiForSleep(false)) return;
@@ -760,7 +922,7 @@ index 9a853fa..05e8fe8 100644
    {
      RenderLock lock;
      GfxRenderer::FrameBufferLoan loan(renderer);
-@@ -942,7 +989,9 @@ void setup() {
+@@ -1011,7 +1058,9 @@ void setup() {
      activityManager.goToCrashReport();
    } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
               !APP_STATE.openEpubPath.empty()) {
@@ -770,6 +932,464 @@ index 9a853fa..05e8fe8 100644
    } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_JOIN_NETWORK) {
      // Rebooted on the way *into* File Transfer > Join Network for a fresh heap;
      // resume that flow directly instead of landing on home.
+diff --git a/src/network/FirmwareBoardTag.cpp b/src/network/FirmwareBoardTag.cpp
+index dc4109c..7511a09 100644
+--- a/src/network/FirmwareBoardTag.cpp
++++ b/src/network/FirmwareBoardTag.cpp
+@@ -68,6 +68,7 @@ void Scanner::feed(const uint8_t* data, size_t len) {
+           mismatchFound = true;
+           return;
+         }
++        matchFound = true;
+       } else if (nameLen < MAX_NAME && c > 0x20 && c < 0x7F) {
+         captured[nameLen++] = c;
+       } else {
+diff --git a/src/network/FirmwareBoardTag.h b/src/network/FirmwareBoardTag.h
+index ed6d560..e944537 100644
+--- a/src/network/FirmwareBoardTag.h
++++ b/src/network/FirmwareBoardTag.h
+@@ -33,6 +33,7 @@ class Scanner {
+   void feed(const uint8_t* data, size_t len);
+   // True once a tag naming a different board has been seen. Valid mid-stream:
+   // callers may abort a download as soon as this turns true.
++  bool matched() const { return matchFound && !mismatchFound; }
+   bool mismatch() const { return mismatchFound; }
+   // Board name from the offending tag, for logging (empty until mismatch()).
+   const char* foundName() const { return mismatchFound ? captured : ""; }
+@@ -43,6 +44,7 @@ class Scanner {
+   size_t nameLen = 0;
+   size_t magicMatched = 0;
+   bool capturing = false;
++  bool matchFound = false;
+   bool mismatchFound = false;
+ };
+ 
+diff --git a/src/network/OtaUpdater.cpp b/src/network/OtaUpdater.cpp
+index 1f64b22..8b1a287 100644
+--- a/src/network/OtaUpdater.cpp
++++ b/src/network/OtaUpdater.cpp
+@@ -1,14 +1,23 @@
+ #include "OtaUpdater.h"
+ 
+ // clang-format off
+-// HttpDownloader.h pulls Arduino/SdFat, whose macros collide with lwip's
+-// ip4_addr.h unless seen first. Pin this order; clang-format would otherwise sort
+-// the local header last and break the build.
+-#include "HttpDownloader.h"
++// Opt in before PK or TLS headers transitively load the mbedTLS 4 private header.
++#if __has_include(<mbedtls/sha256.h>)
++#include <mbedtls/sha256.h>
++#else
++#define MBEDTLS_DECLARE_PRIVATE_IDENTIFIERS
++#include <mbedtls/private/sha256.h>
++#endif
++#include <Arduino.h>
+ #include <Logging.h>
+ #include <Memory.h>
+-#include <ReleaseJsonParser.h>
++#include <ResumableFetch.h>
+ #include <esp_ota_ops.h>
++#include <mbedtls/pk.h>
++#include <mbedtls/version.h>
++#if MBEDTLS_VERSION_MAJOR >= 4
++#include <psa/crypto.h>
++#endif
+ // clang-format on
+ 
+ #include <algorithm>
+@@ -17,121 +26,80 @@
+ 
+ #include "FirmwareBoardTag.h"
+ #include "FirmwareFlasher.h"
++#include "PolkaRelease.h"
++#include "PolkaTrust.h"
++#include "WifiPowerSaveGuard.h"
+ 
+ namespace {
+-constexpr char latestReleaseUrl[] = "https://api.github.com/repos/crosspoint-reader/crosspoint-reader/releases/latest";
+-}  // namespace
++std::string channel() {
++  return "https://polka.ikorkod.workers.dev/api/reader-ota/" +
++         std::string(board_tag::boardName(), board_tag::boardNameLen()) + "/";
++}
+ 
+-OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
+-  LOG_DBG("OTA", "Checking for update (current: %s)", CROSSPOINT_VERSION);
+-
+-  // Stream the ~32KB release JSON straight into the parser as it arrives.
+-  // Buffering the whole body in a std::string would add a growing allocation
+-  // on top of the TLS session's heap during the fetch; with -fno-exceptions an
+-  // OOM there aborts. fetchUrl handles the verified-https GET, redirects, and
+-  // User-Agent (see HttpDownloader).
+-  // Heap-allocated: the parser embeds a 2 KB JSON token buffer.
+-  auto releaseParserPtr = makeUniqueNoThrow<ReleaseJsonParser>();
+-  if (!releaseParserPtr) {
+-    LOG_ERR("OTA", "OOM: release parser");
+-    return OOM_ERROR;
+-  }
+-  ReleaseJsonParser& releaseParser = *releaseParserPtr;
+-  releaseParser.setFirmwareAssetName("");
+-  // Each board updates from crosspoint-<version>-<device>.bin. The combined
+-  // C3 image uses x3-x4; other asset suffixes match their firmware board tag.
+-  const bool isX4 = board_tag::boardNameLen() == 2 && memcmp(board_tag::boardName(), "x4", 2) == 0;
+-  char assetSuffix[20] = "-x3-x4";
+-  if (!isX4) {
+-    snprintf(assetSuffix, sizeof(assetSuffix), "-%.*s", static_cast<int>(board_tag::boardNameLen()),
+-             board_tag::boardName());
+-  }
+-  char assetName[48] = {};
+-  bool assetNameSet = false;
+-  const bool ok = HttpDownloader::fetchUrl(latestReleaseUrl, [&](const uint8_t* data, size_t len) {
+-    size_t offset = 0;
+-    while (!assetNameSet && offset < len) {
+-      releaseParser.feed(reinterpret_cast<const char*>(data + offset), 1);
+-      offset++;
+-      if (releaseParser.foundTag()) {
+-        snprintf(assetName, sizeof(assetName), "crosspoint-%s%s.bin", releaseParser.getTagName(), assetSuffix);
+-        releaseParser.setFirmwareAssetName(assetName);
+-        assetNameSet = true;
+-      }
+-    }
+-    if (offset < len) releaseParser.feed(reinterpret_cast<const char*>(data + offset), len - offset);
+-    return true;
+-  });
+-  if (!ok) {
+-    LOG_ERR("OTA", "Release check fetch failed");
+-    return HTTP_ERROR;
+-  }
++bool fetchPolka(const std::string& url, const freeink::FetchSink& sink, uint32_t budgetMs) {
++  const uint32_t start = millis();
++  WifiPowerSaveGuard power;
++  bool leftOrigin = false;
++  auto result = freeink::fetchResumable(
++      url, {},
++      [&](freeink::SecureHttpClient& http, bool sameOrigin) {
++        if (!sameOrigin) leftOrigin = true;
++        http.setCACert(polka_ota::ROOT);
++        http.setTimeout(30000);
++        http.setUserAgent("Polka/" CROSSPOINT_VERSION);
++      },
++      sink, [&] { return leftOrigin || static_cast<uint32_t>(millis() - start) >= budgetMs; });
++  return !leftOrigin && static_cast<uint32_t>(millis() - start) < budgetMs && result.complete && !result.aborted &&
++         !result.stopped && (result.status == 200 || result.status == 206);
++}
+ 
+-  LOG_DBG("OTA", "Parser results: tag=%s firmware=%s", releaseParser.foundTag() ? "yes" : "no",
+-          releaseParser.foundFirmware() ? "yes" : "no");
++bool verifySignature(const polka_ota::Manifest& file) {
++#if MBEDTLS_VERSION_MAJOR >= 4
++  if (psa_crypto_init() != PSA_SUCCESS) return false;
++#endif
++  uint8_t digest[32];
++  if (mbedtls_sha256(file.bytes, polka_ota::SIGNED, digest, 0) != 0) return false;
++  auto key = makeUniqueNoThrow<mbedtls_pk_context>();
++  if (!key) return false;
++  mbedtls_pk_init(key.get());
++  const auto* pem = reinterpret_cast<const unsigned char*>(polka_ota::PUBLIC_KEY);
++  const bool ok = mbedtls_pk_parse_public_key(key.get(), pem, sizeof(polka_ota::PUBLIC_KEY)) == 0 &&
++                  mbedtls_pk_verify(key.get(), MBEDTLS_MD_SHA256, digest, sizeof(digest),
++                                    file.bytes + polka_ota::SIGNED + 1, file.bytes[polka_ota::SIGNED]) == 0;
++  mbedtls_pk_free(key.get());
++  return ok;
++}
++struct DownloadHash {
++  mbedtls_sha256_context context;
++  DownloadHash() { mbedtls_sha256_init(&context); }
++  ~DownloadHash() { mbedtls_sha256_free(&context); }
++};
++}  // namespace
+ 
+-  if (!releaseParser.foundTag()) {
+-    LOG_ERR("OTA", "No tag_name in release JSON");
++OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
++  updateAvailable = false;
++  processedSize = totalSize = 0;
++  latestVersion.clear();
++  otaUrl.clear();
++  polka_ota::Manifest manifest;
++  freeink::FetchSink sink;
++  sink.write = [&](const uint8_t* data, size_t len) { return manifest.append(data, len); };
++  if (!fetchPolka(channel() + "latest", sink, 45000)) return HTTP_ERROR;
++  if (!manifest.matches(board_tag::boardName(), board_tag::boardNameLen()) || !verifySignature(manifest))
+     return JSON_PARSE_ERROR;
+-  }
+-
+-  if (!releaseParser.foundFirmware()) {
+-    LOG_INF("OTA", "No %s asset in latest release", assetName);
+-    return NO_UPDATE;
+-  }
+-
+-  latestVersion = releaseParser.getTagName();
+-  otaUrl = releaseParser.getFirmwareUrl();
+-  otaSize = releaseParser.getFirmwareSize();
+-  totalSize = otaSize;
++  latestVersion = manifest.version();
++  if (!polka_ota::newer(latestVersion.c_str(), CROSSPOINT_VERSION)) return NO_UPDATE;
++  const auto* slot = esp_ota_get_next_update_partition(nullptr);
++  if (!slot || manifest.size() > slot->size) return INTERNAL_UPDATE_ERROR;
++  otaUrl = channel() + latestVersion + ".bin";
++  totalSize = manifest.size();
++  std::memcpy(expectedDigest, manifest.digest(), sizeof(expectedDigest));
+   updateAvailable = true;
+-
+-  LOG_DBG("OTA", "Found update: tag=%s size=%zu", latestVersion.c_str(), otaSize);
+-  LOG_DBG("OTA", "Firmware URL: %s", otaUrl.c_str());
+   return OK;
+ }
+ 
+ bool OtaUpdater::isUpdateNewer() const {
+-  if (!updateAvailable || latestVersion.empty() || latestVersion == CROSSPOINT_VERSION) {
+-    return false;
+-  }
+-
+-  int currentMajor, currentMinor, currentPatch;
+-  int latestMajor, latestMinor, latestPatch;
+-
+-  const auto currentVersion = CROSSPOINT_VERSION;
+-
+-  // semantic version check (only match on 3 segments)
+-  sscanf(latestVersion.c_str(), "%d.%d.%d", &latestMajor, &latestMinor, &latestPatch);
+-  sscanf(currentVersion, "%d.%d.%d", &currentMajor, &currentMinor, &currentPatch);
+-
+-  /*
+-   * Compare major versions.
+-   * If they differ, return true if latest major version greater than current major version
+-   * otherwise return false.
+-   */
+-  if (latestMajor != currentMajor) return latestMajor > currentMajor;
+-
+-  /*
+-   * Compare minor versions.
+-   * If they differ, return true if latest minor version greater than current minor version
+-   * otherwise return false.
+-   */
+-  if (latestMinor != currentMinor) return latestMinor > currentMinor;
+-
+-  /*
+-   * Check patch versions.
+-   */
+-  if (latestPatch != currentPatch) return latestPatch > currentPatch;
+-
+-  // If we reach here, it means all segments are equal.
+-  // One final check, if we're on an RC build (contains "-rc"), we should consider the latest version as newer even if
+-  // the segments are equal, since RC builds are pre-release versions.
+-  if (strstr(currentVersion, "-rc") != nullptr) {
+-    return true;
+-  }
+-
+-  return false;
++  return updateAvailable && polka_ota::newer(latestVersion.c_str(), CROSSPOINT_VERSION);
+ }
+ 
+ const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }
+@@ -141,19 +109,17 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
+     return UPDATE_OLDER_ERROR;
+   }
+ 
+-  // esp_https_ota is hardwired to esp-tls/mbedTLS, whose precompiled build on this
+-  // package can't negotiate TLS 1.3 (see SecureClient.h). Drive the OTA partition
+-  // ourselves and stream the firmware through HttpDownloader, which runs over
+-  // wolfSSL when FREEINK_NET_WOLFSSL is set, reusing its redirect handling for the
+-  // GitHub -> CDN hop.
++  // Hash the signed number of bytes while writing only the inactive slot.
++  DownloadHash hash;
++  if (mbedtls_sha256_starts(&hash.context, 0) != 0) return INTERNAL_UPDATE_ERROR;
+   const esp_partition_t* updatePartition = esp_ota_get_next_update_partition(nullptr);
+-  if (!updatePartition) {
++  if (!updatePartition || totalSize > updatePartition->size) {
+     LOG_ERR("OTA", "No OTA partition available");
+     return INTERNAL_UPDATE_ERROR;
+   }
+ 
+   esp_ota_handle_t otaHandle = 0;
+-  esp_err_t esp_err = esp_ota_begin(updatePartition, OTA_SIZE_UNKNOWN, &otaHandle);
++  esp_err_t esp_err = esp_ota_begin(updatePartition, totalSize, &otaHandle);
+   if (esp_err != ESP_OK) {
+     LOG_ERR("OTA", "esp_ota_begin failed: %s", esp_err_to_name(esp_err));
+     return INTERNAL_UPDATE_ERROR;
+@@ -168,13 +134,11 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
+   uint8_t hdr[14];
+   size_t hdrLen = 0;
+   bool wrongChip = false;
+-  // All S3 boards share a chip_id, so also scan the stream for the embedded
+-  // board tag (FirmwareBoardTag.h). An untagged image passes; a tag naming a
+-  // different board aborts the download. The wrong image may partially land in
+-  // the inactive OTA slot, but esp_ota_abort() below means it never becomes
+-  // the boot target.
++  // Different devices may use the same chip. Require the exact board tag too.
+   board_tag::Scanner tagScanner;
+-  const bool fetchOk = HttpDownloader::fetchUrl(otaUrl, [&](const uint8_t* data, size_t len) {
++  freeink::FetchSink sink;
++  sink.write = [&](const uint8_t* data, size_t len) {
++    if (len > totalSize - processedSize) return false;
+     if (hdrLen < sizeof(hdr)) {
+       const size_t take = std::min(len, sizeof(hdr) - hdrLen);
+       std::memcpy(hdr + hdrLen, data, take);
+@@ -183,7 +147,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
+         uint16_t imageChip;
+         std::memcpy(&imageChip, hdr + 12, sizeof(imageChip));
+         const uint16_t deviceChip = firmware_flash::runningPartitionChipId();
+-        if (deviceChip != 0xFFFF && imageChip != deviceChip) {
++        if (hdr[0] != 0xe9 || deviceChip == 0xFFFF || imageChip != deviceChip) {
+           LOG_ERR("OTA", "wrong chip: image=0x%04X device=0x%04X", imageChip, deviceChip);
+           wrongChip = true;
+           return false;  // abort the transfer
+@@ -196,7 +160,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
+               static_cast<int>(board_tag::boardNameLen()), board_tag::boardName());
+       return false;  // abort the transfer
+     }
+-    if (esp_ota_write(otaHandle, data, len) != ESP_OK) {
++    if (mbedtls_sha256_update(&hash.context, data, len) != 0 || esp_ota_write(otaHandle, data, len) != ESP_OK) {
+       flashOk = false;
+       return false;  // abort the transfer
+     }
+@@ -212,15 +176,17 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
+       }
+     }
+     return true;
+-  });
+-
++  };
++  const bool fetchOk = fetchPolka(otaUrl, sink, 600000);
+   if (wrongChip || tagScanner.mismatch()) {
+     LOG_ERR("OTA", "Firmware install aborted: wrong device");
+     esp_ota_abort(otaHandle);
+     return WRONG_DEVICE_ERROR;
+   }
+ 
+-  if (!fetchOk || !flashOk) {
++  uint8_t digest[32];
++  if (!fetchOk || !flashOk || processedSize != totalSize || !tagScanner.matched() ||
++      mbedtls_sha256_finish(&hash.context, digest) != 0 || std::memcmp(expectedDigest, digest, sizeof(digest)) != 0) {
+     LOG_ERR("OTA", "Firmware install failed (%s)", flashOk ? "download" : "flash write");
+     esp_ota_abort(otaHandle);
+     return flashOk ? HTTP_ERROR : INTERNAL_UPDATE_ERROR;
+diff --git a/src/network/OtaUpdater.h b/src/network/OtaUpdater.h
+index 93a8075..2d8f315 100644
+--- a/src/network/OtaUpdater.h
++++ b/src/network/OtaUpdater.h
+@@ -1,12 +1,13 @@
+ #pragma once
+ 
++#include <cstdint>
+ #include <string>
+ 
+ class OtaUpdater {
+   bool updateAvailable = false;
+   std::string latestVersion;
+   std::string otaUrl;
+-  size_t otaSize = 0;
++  uint8_t expectedDigest[32]{};
+   size_t processedSize = 0;
+   size_t totalSize = 0;
+ 
+diff --git a/src/network/PolkaRelease.h b/src/network/PolkaRelease.h
+new file mode 100644
+index 0000000..0b021c8
+--- /dev/null
++++ b/src/network/PolkaRelease.h
+@@ -0,0 +1,71 @@
++#pragma once
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++
++namespace polka_ota {
++// Signed binary header: domain, board, version, little-endian byte count and SHA-256.
++// A length and a zero-padded P-256 DER signature follow the signed bytes.
++constexpr size_t SIGNED = 88;
++constexpr size_t LENGTH = SIGNED + 1 + 72;
++constexpr size_t LIMIT = 0x640000;
++constexpr size_t MINIMUM = 64 * 1024;
++struct Version {
++  unsigned parts[4]{};
++  bool parse(const char* s) {
++    if (!s) return false;
++    for (int i = 0; i < 4; ++i) {
++      if (*s < '0' || *s > '9' || (*s == '0' && s[1] >= '0' && s[1] <= '9')) return false;
++      unsigned v = 0;
++      while (*s >= '0' && *s <= '9') {
++        v = v * 10 + static_cast<unsigned>(*s++ - '0');
++        if (v > 9999) return false;
++      }
++      parts[i] = v;
++      if (i < 2 && *s++ != '.') return false;
++      if (i == 2) {
++        if (std::strncmp(s, "-polka.", 7) != 0) return false;
++        s += 7;
++      }
++    }
++    return *s == '\0';
++  }
++};
++inline bool newer(const char* candidate, const char* installed) {
++  Version a, b;
++  if (!a.parse(candidate) || !b.parse(installed)) return false;
++  for (int i = 0; i < 4; ++i)
++    if (a.parts[i] != b.parts[i]) return a.parts[i] > b.parts[i];
++  return false;
++}
++inline bool padded(const uint8_t* p, size_t used, size_t width) {
++  while (used < width)
++    if (p[used++] != 0) return false;
++  return true;
++}
++
++struct Manifest {
++  uint8_t bytes[LENGTH]{};
++  size_t received = 0;
++  bool append(const uint8_t* data, size_t len) {
++    if (len > LENGTH - received) return false;
++    std::memcpy(bytes + received, data, len);
++    received += len;
++    return true;
++  }
++  const char* version() const { return reinterpret_cast<const char*>(bytes + 28); }
++  const uint8_t* digest() const { return bytes + 56; }
++  uint32_t size() const {
++    return uint32_t(bytes[52]) | (uint32_t(bytes[53]) << 8) | (uint32_t(bytes[54]) << 16) | (uint32_t(bytes[55]) << 24);
++  }
++  bool matches(const char* board, size_t n) const {
++    if (received != LENGTH || !n || n >= 20 || std::memcmp(bytes, "PLK-OTA1", 8) || std::memcmp(bytes + 8, board, n) ||
++        !padded(bytes + 8, n, 20) || !std::memchr(version(), 0, 24))
++      return false;
++    Version v;
++    const size_t sigLen = bytes[SIGNED];
++    return v.parse(version()) && padded(bytes + 28, std::strlen(version()), 24) && size() >= MINIMUM &&
++           size() <= LIMIT && sigLen >= 8 && sigLen <= 72 && padded(bytes + SIGNED + 1, sigLen, 72);
++  }
++};
++}  // namespace polka_ota
+diff --git a/src/network/PolkaTrust.h b/src/network/PolkaTrust.h
+new file mode 100644
+index 0000000..806e3e7
+--- /dev/null
++++ b/src/network/PolkaTrust.h
+@@ -0,0 +1,24 @@
++#pragma once
++// Public release verification key and ISRG Root X2 for the Polka Worker.
++namespace polka_ota {
++constexpr char PUBLIC_KEY[] = R"key(-----BEGIN PUBLIC KEY-----
++MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1U/+kpgjcQu4eO7MkSQ900C530XR
++ufsZ6sMp9NcR+WlnGyltcREBrb4umy01gxSFP9qLRYS75j8bFh0jGj2NXA==
++-----END PUBLIC KEY-----
++)key";
++constexpr char ROOT[] = R"cert(-----BEGIN CERTIFICATE-----
++MIICGzCCAaGgAwIBAgIQQdKd0XLq7qeAwSxs6S+HUjAKBggqhkjOPQQDAzBPMQsw
++CQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2gg
++R3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMjAeFw0yMDA5MDQwMDAwMDBaFw00
++MDA5MTcxNjAwMDBaME8xCzAJBgNVBAYTAlVTMSkwJwYDVQQKEyBJbnRlcm5ldCBT
++ZWN1cml0eSBSZXNlYXJjaCBHcm91cDEVMBMGA1UEAxMMSVNSRyBSb290IFgyMHYw
++EAYHKoZIzj0CAQYFK4EEACIDYgAEzZvVn4CDCuwJSvMWSj5cz3es3mcFDR0HttwW
+++1qLFNvicWDEukWVEYmO6gbf9yoWHKS5xcUy4APgHoIYOIvXRdgKam7mAHf7AlF9
++ItgKbppbd9/w+kHsOdx1ymgHDB/qo0IwQDAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0T
++AQH/BAUwAwEB/zAdBgNVHQ4EFgQUfEKWrt5LSDv6kviejM9ti6lyN5UwCgYIKoZI
++zj0EAwMDaAAwZQIwe3lORlCEwkSHRhtFcP9Ymd70/aTSVaYgLXTWNLxBo1BfASdW
++tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
++/q4AaOeMSQ+2b1tbFfLn
++-----END CERTIFICATE-----
++)cert";
++}  // namespace polka_ota
 diff --git a/src/sync/PolkaSummary.h b/src/sync/PolkaSummary.h
 new file mode 100644
 index 0000000..fdb1191
@@ -885,7 +1505,7 @@ index 0000000..fdb1191
 +bool pathFor(const Book& book, std::string& path);
 +}  // namespace polka
 diff --git a/src/sync/ReadingSessionLog.cpp b/src/sync/ReadingSessionLog.cpp
-index 47935da..acfd1dd 100644
+index 35c45a3..ea5424c 100644
 --- a/src/sync/ReadingSessionLog.cpp
 +++ b/src/sync/ReadingSessionLog.cpp
 @@ -1,6 +1,7 @@
@@ -893,10 +1513,10 @@ index 47935da..acfd1dd 100644
  
  #include <ArduinoJson.h>
 +#include <FsHelpers.h>
- #include <HalClock.h>
  #include <HalStorage.h>
  #include <KOReaderCredentialStore.h>
-@@ -17,6 +18,7 @@
+ #include <KOReaderSyncClient.h>
+@@ -16,6 +17,7 @@
  #include <cstring>
  #include <ctime>
  
@@ -904,7 +1524,7 @@ index 47935da..acfd1dd 100644
  #include "SyncRequest.h"
  
  namespace {
-@@ -280,3 +282,78 @@ bool readingSessionLog::upload(SyncRequest& sync) {
+@@ -225,3 +227,78 @@ bool readingSessionLog::upload(SyncRequest& sync) {
    file.close();
    return ok;
  }
@@ -918,7 +1538,7 @@ index 47935da..acfd1dd 100644
 +  const uint32_t duration = entry["secs"] | 0U;
 +  const int bp = entry["to"] | -1;
 +  const int tz = entry["tz"] | 0;
-+  if (!isDocumentId(document) || start < MIN_START || start > MAX_CHIP_EPOCH || duration < MIN_SECONDS ||
++  if (!isDocumentId(document) || start < MIN_START || start > 4102444800LL || duration < MIN_SECONDS ||
 +      duration > MAX_SECONDS || bp < 0 || bp > 10000 || tz < -720 || tz > 840 ||
 +      (!result.noClock && start + duration > now + MAX_FUTURE_SECONDS))
 +    return false;
@@ -929,7 +1549,7 @@ index 47935da..acfd1dd 100644
 +}  // namespace
 +
 +bool polka::load(Summary& result) {
-+  const int64_t now = readingSessionLog::clockNow();
++  const int64_t now = trustedtime::trustedNow();
 +  result.noClock = now <= 0;
 +  const int64_t today = result.noClock ? 0 : (now + utcOffsetMinutes(static_cast<time_t>(now)) * 60) / DAY;
 +  if (!Storage.exists(LOG_PATH)) return true;
