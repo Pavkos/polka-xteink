@@ -22,7 +22,7 @@ class GfxRenderer;
 
 namespace polka {
 
-constexpr const char* kVersion = "0.7.8";
+constexpr const char* kVersion = "0.7.9";
 
 enum class Result { Ok, Pending, Expired, NoNetwork, Unauthorized, Paused, Failed };
 

@@ -57,6 +57,7 @@ void ReaderPresetStore::load() {
     if (f.read(&nameLen, sizeof(nameLen)) != sizeof(nameLen)) {
       break;
     }
+    if (nameLen > kMaxNameLen) break;  // malformed SD record
     char nameBuf[kMaxNameLen + 1] = {0};
     const uint8_t readLen = std::min<uint8_t>(nameLen, kMaxNameLen);
     if (nameLen > 0 && f.read(nameBuf, nameLen) != nameLen) {

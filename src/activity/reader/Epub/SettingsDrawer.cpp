@@ -43,7 +43,7 @@
 #include "images/PresetSettings.h"
 #include "images/Rotate.h"
 #include "images/Touch.h"
-#include "state/ReaderPreset.h"
+#include "state/ReadingLayouts.h"
 #include "state/SystemSetting.h"
 #include "system/FontManager.h"
 #include "system/Fonts.h"
@@ -447,15 +447,15 @@ void SettingsDrawer::setupMenu() {
         if (s.readerPresetIndex == BookSettings::kNoReaderPreset) {
           return "Custom";
         }
-        name = READER_PRESETS.nameOf(s.readerPresetIndex);
+        name = layouts::nameOf(s.readerPresetIndex);
         return name.empty() ? "Custom" : name.c_str();
       };
       presetEntry.change = [](BookSettings& s, const int delta) {
-        const int count = READER_PRESETS.count();
+        const int count = layouts::count();
         if (count <= 0) return;
         int selected = s.readerPresetIndex == BookSettings::kNoReaderPreset ? 0 : s.readerPresetIndex;
         selected = (selected + delta + count) % count;
-        READER_PRESETS.applyToBook(selected, s);
+        layouts::apply(selected, s);
       };
       menuItems.push_back(presetEntry);
     }
@@ -1433,10 +1433,10 @@ void SettingsDrawer::openSelector(const int menuIndex) {
     }
     current = static_cast<int>(settings.fontSize) - FontManager::OUTLINE_FONT_MIN_POINT_SIZE;
   } else if (item == MenuItem::PresetPicker) {
-    const int count = READER_PRESETS.count();
+    const int count = layouts::count();
     selectorOptions_.reserve(static_cast<size_t>(count));
     for (int i = 0; i < count; ++i) {
-      selectorOptions_.emplace_back(READER_PRESETS.nameOf(i));
+      selectorOptions_.emplace_back(layouts::nameOf(i));
     }
     current = settings.readerPresetIndex == BookSettings::kNoReaderPreset ? 0 : settings.readerPresetIndex;
   } else if (item == MenuItem::ReadingOrientation) {
@@ -1541,7 +1541,7 @@ void SettingsDrawer::commitSelectorSelection() {
     settings.markCustomSettings();
     settingsUpdated = true;
   } else if (item == MenuItem::PresetPicker) {
-    READER_PRESETS.applyToBook(selectorSelected_, settings);
+    layouts::apply(selectorSelected_, settings);
     settingsUpdated = true;
     setupMenu();
   } else if (item == MenuItem::ReadingOrientation) {

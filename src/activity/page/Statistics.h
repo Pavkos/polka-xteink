@@ -121,6 +121,7 @@ class Statistics final : public SubPage {
   polka::Reading card_;
   bool hasCard_ = false;
   bool cardOverview_ = false;
+  bool comparing_ = false;
   int cardSelection_ = 0;
   void enterDeviceStats();
   int scopedChartTop() const;

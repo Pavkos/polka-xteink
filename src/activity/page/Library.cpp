@@ -626,6 +626,18 @@ void Library::load() {
     std::unordered_set<std::string> matchingPaths;
     if (stateFilter == StateFilter::Favorites) {
       matchingPaths = favorites;
+    } else if (stateFilter == StateFilter::Almost) {
+      for (const auto& book : RECENT_BOOKS.getBooks()) {
+        if (book.progress >= 0.80f && book.progress < 0.99f) matchingPaths.insert(cleanPath(book.path));
+      }
+      for (const auto& book : BOOK_STATE.getFinishedBooks()) matchingPaths.erase(cleanPath(book.path));
+    } else if (stateFilter == StateFilter::Unread) {
+      // Exclude started books in bulk, without opening individual sidecars.
+      for (const auto& book : BOOK_STATE.getReadingBooks()) matchingPaths.insert(cleanPath(book.path));
+      for (const auto& book : BOOK_STATE.getFinishedBooks()) matchingPaths.insert(cleanPath(book.path));
+      for (const auto& book : RECENT_BOOKS.getBooks()) {
+        if (book.progress > 0) matchingPaths.insert(cleanPath(book.path));
+      }
     } else {
       const std::vector<BookState::Book> stateBooks =
           stateFilter == StateFilter::Reading ? BOOK_STATE.getReadingBooks() : BOOK_STATE.getFinishedBooks();
@@ -635,9 +647,10 @@ void Library::load() {
       }
     }
 
-    items.erase(std::remove_if(items.begin(), items.end(), [&matchingPaths](const LibraryIndex::Book& item) {
+    const bool exclude = stateFilter == StateFilter::Unread;
+    items.erase(std::remove_if(items.begin(), items.end(), [&matchingPaths, exclude](const LibraryIndex::Book& item) {
                   return item.type != LibraryIndex::Book::Type::BOOK ||
-                         matchingPaths.find(cleanPath(item.path)) == matchingPaths.end();
+                         (matchingPaths.find(cleanPath(item.path)) != matchingPaths.end()) == exclude;
                 }),
                 items.end());
     books.clear();
@@ -1013,6 +1026,12 @@ void Library::title() const {
       break;
     case StateFilter::Reading:
       heading = "Reading";
+      break;
+    case StateFilter::Almost:
+      heading = LanguageManager::isRussian() ? "Почти дочитал" : "Almost done";
+      break;
+    case StateFilter::Unread:
+      heading = LanguageManager::isRussian() ? "Новые книги" : "Unread";
       break;
     case StateFilter::Finished:
       heading = "Finished";
@@ -1412,7 +1431,7 @@ bool Library::handleSidebarInput() {
   }
   PluginManager::LibraryMenuLink pluginMenu;
   const bool hasPluginMenu = PluginManager::findLibraryMenuPlugin(pluginMenu);
-  const size_t sidebarItemCount = hasPluginMenu ? 10 : 9;
+  const size_t sidebarItemCount = hasPluginMenu ? 12 : 11;
   if (mappedInput.hasTouch() && (mappedInput.wasTouchSwipeUp() || mappedInput.wasTouchSwipeDown())) {
     const int maxOffset = std::max(0, static_cast<int>(sidebarItemCount) - Sidebar::visibleRows(renderer));
     const int step = std::max(1, Sidebar::visibleRows(renderer) - 1);
@@ -1512,7 +1531,19 @@ bool Library::handleSidebarInput() {
     discardOverlayFrame(); sidebarOpen=false;
     extern void openCardLibraryFromDeviceLibrary(const std::string& path);
     openCardLibraryFromDeviceLibrary(path); return true;
-  } else if (hasPluginMenu && item == 9) {
+  } else if (item == 9 || item == 10) {
+    discardOverlayFrame();
+    stateFilter = item == 9 ? StateFilter::Unread : StateFilter::Almost;
+    pluginMode_ = false;
+    metadataGroupKey_.clear();
+    resetFilterSelections();
+    allBooksMode = false;
+    sortOpen = filterOpen = sidebarOpen = false;
+    popupBook = -1;
+    thumb.setPage(0);
+    load();
+    updateRequired = true;
+  } else if (hasPluginMenu && item == 11) {
     discardOverlayFrame();
     pluginMenu_ = pluginMenu;
     pluginMode_ = true;
@@ -1537,11 +1568,13 @@ bool Library::handleSidebarInput() {
 void Library::drawSidebar() const {
   PluginManager::LibraryMenuLink pluginMenu;
   const bool hasPluginMenu = PluginManager::findLibraryMenuPlugin(pluginMenu);
-  const char* labels[10] = {"All books", "Folders", "Favorites", "Reading", "Finished",
-                           "Authors", "Tags", "Series", "Card library", nullptr};
-  if (hasPluginMenu) labels[9] = pluginMenu.label.c_str();
+  const char* labels[12] = {"All books", "Folders", "Favorites", "Reading", "Finished",
+                           "Authors", "Tags", "Series", "Card library",
+                           LanguageManager::isRussian() ? "Новые книги" : "Unread",
+                           LanguageManager::isRussian() ? "Почти дочитал" : "Almost done", nullptr};
+  if (hasPluginMenu) labels[11] = pluginMenu.label.c_str();
   Sidebar::renderFrame(renderer, "Library");
-  Sidebar::renderTextList(renderer, labels, hasPluginMenu ? 10 : 9, sidebarScrollOffset_);
+  Sidebar::renderTextList(renderer, labels, hasPluginMenu ? 12 : 11, sidebarScrollOffset_);
 }
 
 navigation::Menu::Action Library::centerTap(const int tapX, const int tapY) const {

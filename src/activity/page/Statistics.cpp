@@ -1,4 +1,5 @@
 #include "polka/CardWidgets.h"
+#include "polka/Periods.h"
 /**
  * @file Statistics.cpp
  * @brief Definitions for Statistics.
@@ -1224,7 +1225,7 @@ void Statistics::onEnter() {
   UiPage::onEnter();
 
   hasCard_ = polka::paired();
-  cardOverview_ = hasCard_; cardSelection_ = 0;
+  cardOverview_ = hasCard_; cardSelection_ = 0; comparing_ = false;
   if (cardOverview_) {
     card_=polka::reading();
     INX_SERIAL.printf("[POLKA-STATS] source=card available=%d today=%lu week=%lu\n",card_.ok,
@@ -2496,7 +2497,7 @@ int Statistics::scopedChartTop() const {
 namespace {
 ButtonBounds cardAction(const GfxRenderer& r,int action) {
   const int h=48;
-  return {20,r.getScreenHeight()-2*(h+12)-18+action*(h+12),r.getScreenWidth()-40,h};
+  return {20,r.getScreenHeight()-3*(h+12)-18+action*(h+12),r.getScreenWidth()-40,h};
 }
 
 }
@@ -2511,7 +2512,15 @@ void Statistics::drawCardSummary() const {
   };
   row(ru?"Все устройства билета":"All devices on this card",font,true);
   y+=12;
-  if (card_.ok) {
+  if (card_.ok && comparing_) {
+    const auto stats = polka::periods(card_.days);
+    row((ru?"Последние 7 дней   ":"Last 7 days   ")+polka::duration(stats.week,ru),small,true);
+    row((ru?"Предыдущие 7 дней   ":"Previous 7 days   ")+polka::duration(stats.previous,ru),small);
+    row((ru?"За 30 дней   ":"Last 30 days   ")+polka::duration(stats.total,ru),small,true);
+    row((ru?"Дней с чтением   ":"Reading days   ")+std::to_string(stats.active),small);
+    row((ru?"В день чтения   ":"Per active day   ")+polka::duration(stats.average,ru),small);
+    row((ru?"Лучший день   ":"Best day   ")+polka::duration(stats.best,ru),small);
+  } else if (card_.ok) {
     row((ru?"Сегодня: ":"Today: ")+polka::duration(card_.today,ru),font);
     row((ru?"За неделю: ":"This week: ")+polka::duration(card_.week,ru),font);
     row((ru?"Серия дней: ":"Day streak: ")+std::to_string(card_.streak),font);
@@ -2524,7 +2533,7 @@ void Statistics::drawCardSummary() const {
     struct tm dt{}; gmtime_r(&local,&dt); char stamp[32]; strftime(stamp,sizeof(stamp),"%d.%m.%Y %H:%M",&dt);
     row(std::string(ru?"Данные на ":"As of ")+stamp,small);
   }
-  if (card_.ok && cardAction(renderer,0).y-y>125) {
+  if (card_.ok && !comparing_ && cardAction(renderer,0).y-y>160) {
     y+=12; row(ru?"Последние 7 дней":"Last 7 days",small,true);
     const int chartTop=y+4, baseline=std::min(chartTop+96,cardAction(renderer,0).y-54);
     const int col=(right-x)/7;
@@ -2540,6 +2549,8 @@ void Statistics::drawCardSummary() const {
     }
   }
   Button::render(renderer,cardAction(renderer,0),ru?"Синхронизировать":"Sync card",cardSelection_==0,font);
+  if (card_.ok) Button::render(renderer,cardAction(renderer,2),
+      comparing_ ? (ru?"Обзор":"Overview") : (ru?"Сравнить 7 и 30 дней":"Compare 7 and 30 days"),cardSelection_==2,font);
   Button::render(renderer,cardAction(renderer,1),ru?"На этой читалке":"On this reader",cardSelection_==1,font);
 }
 
@@ -2794,20 +2805,24 @@ void Statistics::renderBooksView(const int contentTop, const int contentBottom) 
 void Statistics::loop() {
   if (cardOverview_) {
     if (SubPage::closeInput(renderer,mappedInput,[this]{ dismiss(); })) return;
+    const int choices=card_.ok ? 3 : 2;
+    if (cardSelection_ >= choices) cardSelection_=0;
     auto activate=[this](int choice) {
+      if (choice==2) { comparing_=!comparing_; updateRequired=true; renderPage(); return; }
       if (!choice) { extern void onSyncPolkaFromStatistics(); onSyncPolkaFromStatistics(); return; }
       enterDeviceStats(); updateRequired=true; renderPage();
     };
     float nx=0,ny=0;
     if (mappedInput.hasTouch() && mappedInput.wasTouchTapInScreen(renderer,nx,ny)) {
       const int tx=nx*renderer.getScreenWidth(),ty=ny*renderer.getScreenHeight();
-      for (int i=0;i<2;i++) {
+      for (int i=0;i<choices;i++) {
         const auto b=cardAction(renderer,i);
         if (tx>=b.x && tx<b.x+b.width && ty>=b.y && ty<b.y+b.height) { activate(i); return; }
       }
     }
     if (mappedInput.wasPressed(MappedInputManager::Button::Up) || mappedInput.wasPressed(MappedInputManager::Button::Down)) {
-      cardSelection_=1-cardSelection_; updateRequired=true; renderPage();
+      const int step=mappedInput.wasPressed(MappedInputManager::Button::Up) ? choices-1 : 1;
+      cardSelection_=(cardSelection_+step)%choices; updateRequired=true; renderPage();
     } else if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) { activate(cardSelection_); return; }
     if (updateRequired) renderPage();
     return;

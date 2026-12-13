@@ -15,7 +15,7 @@
 
 #include "EpubActivity.h"
 #include "state/BookSetting.h"
-#include "state/ReaderPreset.h"
+#include "state/ReadingLayouts.h"
 #include "system/Fonts.h"
 #include "system/MappedInputManager.h"
 
@@ -25,7 +25,7 @@ constexpr int kVisibleRows = 6;
 
 void PresetPickerUi::enter(EpubActivity& act) {
   mode_ = true;
-  const int presetCount = std::max(1, READER_PRESETS.count());
+  const int presetCount = std::max(1, layouts::count());
   selected_ = act.bookSettings.readerPresetIndex == BookSettings::kNoReaderPreset ? 0 : act.bookSettings.readerPresetIndex;
   selected_ = std::max(0, std::min(selected_, presetCount - 1));
   scroll_ = std::max(0, selected_ - kVisibleRows / 2);
@@ -35,7 +35,7 @@ void PresetPickerUi::enter(EpubActivity& act) {
 
 void PresetPickerUi::handleInput(EpubActivity& act) {
   const MappedInputManager& m = act.mappedInput;
-  const int presetCount = std::max(1, READER_PRESETS.count());
+  const int presetCount = std::max(1, layouts::count());
 
   if (m.hasTouch()) {
     float tapNx = 0.0f;
@@ -61,7 +61,7 @@ void PresetPickerUi::handleInput(EpubActivity& act) {
           mode_ = false;
           act.settingsDrawerSnapshot_ = act.bookSettings;
           act.hasSettingsDrawerSnapshot_ = true;
-          READER_PRESETS.applyToBook(selected_, act.bookSettings);
+          layouts::apply(selected_, act.bookSettings);
           act.saveBookSettings();
           act.applyBookSettings();
           act.startPageTimer();
@@ -84,7 +84,7 @@ void PresetPickerUi::handleInput(EpubActivity& act) {
     mode_ = false;
     act.settingsDrawerSnapshot_ = act.bookSettings;
     act.hasSettingsDrawerSnapshot_ = true;
-    READER_PRESETS.applyToBook(selected_, act.bookSettings);
+    layouts::apply(selected_, act.bookSettings);
     act.saveBookSettings();
     act.applyBookSettings();
     act.startPageTimer();
@@ -119,7 +119,7 @@ void PresetPickerUi::handleInput(EpubActivity& act) {
 }
 
 void PresetPickerUi::clampScroll() {
-  const int presetCount = std::max(1, READER_PRESETS.count());
+  const int presetCount = std::max(1, layouts::count());
   const int rows = std::min(kVisibleRows, presetCount);
   const int maxScroll = std::max(0, presetCount - rows);
   scroll_ = std::max(0, std::min(scroll_, maxScroll));
@@ -130,7 +130,7 @@ void PresetPickerUi::render(EpubActivity& act) {
   renderer.syncWriteBufferFromActive();
   const int screenW = renderer.getScreenWidth();
   const int screenH = renderer.getScreenHeight();
-  const int presetCount = std::max(1, READER_PRESETS.count());
+  const int presetCount = std::max(1, layouts::count());
   const int rows = std::min(kVisibleRows, presetCount);
 
   const int boxW = std::min(screenW - 60, 320);
@@ -159,7 +159,7 @@ void PresetPickerUi::render(EpubActivity& act) {
     }
 
     const std::string name =
-        renderer.text.truncate(systemFontIdForPointSize(10), READER_PRESETS.nameOf(presetIndex).c_str(), boxW - 40);
+        renderer.text.truncate(systemFontIdForPointSize(10), layouts::nameOf(presetIndex).c_str(), boxW - 40);
     const int textY = rowY + (rowH - renderer.text.getLineHeight(systemFontIdForPointSize(10))) / 2;
     renderer.text.render(systemFontIdForPointSize(10), boxX + 20, textY, name.c_str(), sel ? 0 : 1);
     if (i + 1 < rows) {

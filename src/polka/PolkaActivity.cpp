@@ -670,8 +670,8 @@ void PolkaActivity::renderLibrary() {
       snprintf(size, sizeof(size), "%u КБ", static_cast<unsigned>((book.size + 1023) / 1024));
     }
     std::string second = book.authors;
-    if (!book.shelf.empty()) second += (second.empty() ? "" : " Â· ") + book.shelf;
-    second += (second.empty() ? "" : " Â· ") + std::string(size);
+    if (!book.shelf.empty()) second += (second.empty() ? "" : " · ") + book.shelf;
+    second += (second.empty() ? "" : " · ") + std::string(size);
     second = renderer.text.truncate(smallFont, second.c_str(), textWidth);
     renderer.text.renderUntranslated(smallFont, kMargin, top + 10 + renderer.text.getLineHeight(titleFont),
                                      second.c_str());
