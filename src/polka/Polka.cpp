@@ -368,6 +368,8 @@ void noteBook(const Session& s) {
   if (!loadBooks(books)) return;
   JsonObject b = bookEntry(books, s.id);
   if (s.last < std::max(b["t"] | 0U, b["ra"] | 0U)) return;
+  // The first rendered page may round an incoming percentage up or down.
+  if ((b["from"] | std::string()) == "ybx" && s.pages == 0 && s.first == s.percent) return;
   b["ra"] = s.last;
   b.remove("from");
   b.remove("pp");
@@ -389,7 +391,7 @@ void noteBook(const Session& s) {
 bool storeSession(const Session& s) {
   if (s.id.empty() || s.start < kClockValid) return true;
   const bool saved = s.ms < kMinSessionMs || appendJournal(s);
-  if (s.ms >= kMinPlaceMs) noteBook(s);
+  if (s.ms >= kMinPlaceMs || s.pages) noteBook(s);
   return saved;
 }
 
@@ -960,6 +962,7 @@ bool buildBody(JsonDocument& books, JsonDocument& body, Outgoing& out, std::stri
     if (out.booksSent && list.size() < kMaxBooksPerSync) addListItem(list, id, b);
     const uint32_t t = b["t"] | 0U;
     if (t > (b["st"] | 0U) && !legacyEcho(b)) {
+      if ((b["yb"] | false) && body["ybx_sleep"].isNull()) body["ybx_sleep"] = id;
       const float percent = b["pc"] | 0.0f;
       JsonObject pr = progress.add<JsonObject>();
       pr["id"] = id;
@@ -1485,12 +1488,15 @@ void pageShown(const std::string& path, const std::string& title, const std::str
   checkpoint();
 }
 
+static void fetchOpeningPlace(const std::string& path);
+
 bool pendingPlace(const Epub& epub, bool atStart, uint32_t localTime, ResumeTicket& ticket, int& spineIndex, float& fraction) {
   float percent = 0.0f;
   int spine = -1;
   float frac = 0.0f;
   const int spines = epub.getSpineItemsCount();
   if (spines <= 0) return false;  // not loaded yet: the place keeps waiting
+  fetchOpeningPlace(epub.getPath());
   if (!findPlace(epub.getPath(), atStart, localTime, ticket, percent, spine, frac)) return false;
   if (spine >= 0 && spine < spines) {
     spineIndex = spine;
@@ -1861,6 +1867,14 @@ static Result syncInternal(const Progress& progress, SyncReport& report, const b
     if (cursor == after) { report.error = "Повтор страницы обмена."; return Result::Failed; }
     after = cursor;
   }
+  if (reply["ybx_books"].is<JsonArrayConst>()) {
+    for (JsonPair entry : books.as<JsonObject>()) entry.value().as<JsonObject>().remove("yb");
+    for (JsonVariantConst id : reply["ybx_books"].as<JsonArrayConst>()) {
+      if (!id.is<const char*>()) continue;
+      auto b = books[id.as<const char*>()].as<JsonObject>();
+      if (!b.isNull()) b["yb"] = true;
+    }
+  }
   report.places += applyPlaces(books, reply["ybx_positions"].as<JsonArrayConst>(), true);
   markSent(books, out);
   const uint32_t serverTime = reply["time"] | 0U;
@@ -2008,30 +2022,16 @@ Result sync(const Progress& progress, SyncReport& report) {
   return syncInternal(progress, report, false);
 }
 
-bool syncBeforeSleep(GfxRenderer& renderer) {
-  (void)renderer;
-  loadConfig();
-  if (cfg.token.empty() || !cfg.autoSync) return false;
-  endSession();
-  const uint32_t now = nowUnix();
-  if (now < kClockValid || (cfg.lastAuto && now >= cfg.lastAuto && now - cfg.lastAuto < kAutoSyncEverySec)) return false;
-  {
-    const SdIoMutex::Lock sd;
-    if (!SdMan.exists(kJournal)) return false;  // nothing was read since the last sync
-  }
-
+static bool connectSaved(const SleepBudget& budget, bool opening) {
+  const bool wasConnected = WiFi.status() == WL_CONNECTED;
+  if (wasConnected) return true;
   WIFI_STORE.loadFromFile();
   const auto& known = WIFI_STORE.getCredentials();
   if (known.empty()) return false;
-  cfg.lastAuto = now;
-  saveConfig(); // retain failed attempts across deep sleep
-
-  const SleepBudget budget;
-  const bool wasConnected = WiFi.status() == WL_CONNECTED;
   if (!wasConnected) {
     WiFi.mode(WIFI_STA);
-    const int found = WiFi.scanNetworks();
-    const WifiCredential* best = nullptr;
+    const int found = opening && known.size() == 1 ? 0 : WiFi.scanNetworks();
+    const WifiCredential* best = opening && known.size() == 1 ? &known.front() : nullptr;
     int bestRssi = -1000;
     for (int i = 0; i < found; ++i) {
       const std::string ssid = WiFi.SSID(i).c_str();
@@ -2048,8 +2048,87 @@ bool syncBeforeSleep(GfxRenderer& renderer) {
     }
     WiFi.begin(best->ssid.c_str(), best->password.c_str());
     const unsigned long started = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - started < 6000 && budget.remaining()) delay(100);
+    while (WiFi.status() != WL_CONNECTED && millis() - started < (opening ? 3500U : 6000U) && budget.remaining()) delay(100);
   }
+  if (WiFi.status() == WL_CONNECTED && budget.remaining()) return true;
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  return false;
+}
+
+// A regular sync refreshes the list of explicitly linked physical EPUBs.
+// No SD mutex is held while waiting for the network.
+static void fetchOpeningPlace(const std::string& path) {
+  loadConfig();
+  if (!cfg.autoSync || cfg.token.empty()) return;
+  std::string id;
+  {
+    const SdIoMutex::Lock sd;
+    JsonDocument catalog(catalogAllocator());
+    if (!loadBooks(catalog) || !(entryByPath(catalog, path)["yb"] | false)) return;
+    id = KOReaderDocumentId::calculate(path);
+    auto book = catalog[id].as<JsonObjectConst>();
+    if (id.size()!=32 || !(book["yb"] | false) || (book["t"] | 0U) > (book["st"] | 0U)) return;
+  }
+  const bool connected = WiFi.status() == WL_CONNECTED;
+  const SleepBudget budget;
+  if (!connectSaved(budget, true)) return;
+  const std::string body = "{\"ybx_open\":\"" + id + "\"}";
+  std::string answer;
+  const int status = httpRequest("POST", "/api/device/sync", &body, &answer, true, nullptr, nullptr, 4500, &budget);
+  if (!connected) {
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+  }
+  JsonDocument reply(catalogAllocator());
+  if (status != 200 || deserializeJson(reply, answer) != DeserializationError::Ok ||
+      !(reply["ok"] | false) || !reply["ybx_books"].is<JsonArrayConst>()) return;
+  setClockFromSite(reply["time"] | 0U);
+  const SdIoMutex::Lock sd;
+  JsonDocument catalog(catalogAllocator());
+  if (!loadBooks(catalog)) return;
+  auto book = catalog[id].as<JsonObject>();
+  if (book.isNull() || !(book["yb"] | false)) return;
+  if ((reply["ybx_books"][0] | std::string()) != id) {
+    book.remove("yb");
+    if ((book["from"] | std::string()) == "ybx") {
+      book.remove("pp"); book.remove("from");
+    }
+    writeJson(kBooks, catalog);
+    return;
+  }
+  auto places = reply["ybx_positions"].as<JsonArrayConst>();
+  if (places.size()!=1 || (places[0]["id"] | std::string()) != id ||
+      (places[0]["percent"] | -1.f) <= (book["pc"] | -1.f)) return;
+  if (applyPlaces(catalog, places, true)) writeJson(kBooks, catalog);
+}
+
+bool syncBeforeSleep(GfxRenderer& renderer) {
+  (void)renderer;
+  loadConfig();
+  if (cfg.token.empty() || !cfg.autoSync) return false;
+  endSession();
+  const uint32_t now = nowUnix();
+  if (now < kClockValid) return false;
+  {
+    const SdIoMutex::Lock sd;
+    bool pending = false;
+    JsonDocument books(catalogAllocator());
+    if (loadBooks(books)) {
+      for (JsonPairConst kv : books.as<JsonObjectConst>()) {
+        const auto b = kv.value();
+        if ((b["yb"] | false) && (b["t"] | 0U) > (b["st"] | 0U)) { pending = true; break; }
+      }
+    }
+    if (!pending && (!SdMan.exists(kJournal) ||
+        (cfg.lastAuto && now >= cfg.lastAuto && now - cfg.lastAuto < kAutoSyncEverySec))) return false;
+  }
+
+  const SleepBudget budget;
+  const bool wasConnected = WiFi.status() == WL_CONNECTED;
+  if (!connectSaved(budget, false)) return false;
+  cfg.lastAuto = now;
+  saveConfig();
   bool synced = false;
   if (WiFi.status() == WL_CONNECTED && budget.remaining()) {
     SyncReport report;
