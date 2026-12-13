@@ -1023,6 +1023,7 @@ bool buildBody(JsonDocument& books, JsonDocument& body, Outgoing& out, std::stri
   if (positions.size() == 0) body.remove("positions");
   if (highlights.size() == 0) body.remove("highlights");
   if (marks.size() == 0) body.remove("marks");
+  body["ybx"] = true;  // optional, device-bound YBX places, separate from the card cursor
   body["positions_since"] = cfg.positionsSince;
   body["marks_since"] = cfg.marksSince;
   return true;
@@ -1091,7 +1092,7 @@ void markSent(JsonDocument& books, const Outgoing& out) {
  * (see pendingPlace). The same file gives a chapter and a share of it; another edition
  * of the book, or a book without chapters, gives a share of the whole book only.
  */
-int applyPlaces(JsonDocument& books, JsonArrayConst positions) {
+int applyPlaces(JsonDocument& books, JsonArrayConst positions, bool ybx = false) {
   const SdIoMutex::Lock sd;
   int moved = 0;
   for (JsonObjectConst p : positions) {
@@ -1101,7 +1102,14 @@ int applyPlaces(JsonDocument& books, JsonArrayConst positions) {
     const bool chapter = !p["spine"].isNull();
     if (!chapter && p["percent"].isNull()) continue;
     const uint32_t t = p["t"] | 0U;
-    if (t < kClockValid || t <= (b["t"] | 0U) + 30) continue;
+    const uint32_t local = b["t"] | 0U;
+    if (t < kClockValid || t <= local) continue;
+    if (ybx) {
+      // Never replace a newer local edit or a place just received from the card.
+      if (chapter || !p["percent"].is<float>() || (p["kind"] | std::string()) != "ybx" ||
+          p["percent"].as<float>() < 0 || p["percent"].as<float>() > 1 ||
+          (local > (p["base"] | 0U) && (b["from"] | std::string()) != "ybx")) continue;
+    } else if (t - local <= 30) continue;
     const char* path = b["p"] | "";
     if (!*path || !SdMan.exists(path)) continue;
     const int spine = chapter ? (p["spine"] | 0) : -1;
@@ -1853,6 +1861,7 @@ static Result syncInternal(const Progress& progress, SyncReport& report, const b
     if (cursor == after) { report.error = "Повтор страницы обмена."; return Result::Failed; }
     after = cursor;
   }
+  report.places += applyPlaces(books, reply["ybx_positions"].as<JsonArrayConst>(), true);
   markSent(books, out);
   const uint32_t serverTime = reply["time"] | 0U;
   setClockFromSite(serverTime);
