@@ -1,0 +1,519 @@
+diff --git a/USER_GUIDE.md b/USER_GUIDE.md
+index df1629d..0e55168 100644
+--- a/USER_GUIDE.md
++++ b/USER_GUIDE.md
+@@ -572,6 +572,14 @@ If you use the HTTPS listener, use `https://<server-ip>:7200` (`curl -k` only fo
+ 
+ ##### Syncing While Reading
+ 
++**Polka build for X3 and X4.** To enable automatic EPUB progress, use the YBX reader credentials with
++`https://sync.ybx.app`, KOSync, binary matching, Smart Sync and Sync on Sleep. Leave custom headers
++empty and turn off metadata and clipping sync. Opening tries one saved Wi-Fi network, preferring the last one used. This may
++take a few seconds. A later YBX percentage moves you to approximately that page. Without a connection
++the book opens locally. Sleep sends a later page only for an existing YBX position. Turn off Sync on
++Sleep to disable both automatic actions. A standard CrossPoint installation behaves as described below.
++
++
+ Once any of the options above is set up, press **Confirm** while reading to open the reader menu, then select **Sync Progress**. Alternatively, set **Settings -> Controls -> Front buttons -> Menu long press** to **CrossPoint Sync** and hold Confirm to launch sync directly.
+ 
+ - **Sync Clippings** is off by default. Enable it only for a compatible CrossPoint Sync server; manual **Sync Progress** then uploads and downloads this book’s clippings too. Leave it off for ordinary KOSync servers.
+diff --git a/lib/KOReaderSync/KOReaderCredentialStore.h b/lib/KOReaderSync/KOReaderCredentialStore.h
+index f44695a..27d4832 100644
+--- a/lib/KOReaderSync/KOReaderCredentialStore.h
++++ b/lib/KOReaderSync/KOReaderCredentialStore.h
+@@ -87,6 +87,7 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
+ 
+   // Get base URL for API calls (with http:// normalization if no protocol, falls back to default)
+   std::string getBaseUrl() const;
++  bool isYbxServer() const { return getBaseUrl() == "https://sync.ybx.app"; }
+ 
+   // Server protocol/capability profile.
+   void setServerType(KOReaderServerType type);
+diff --git a/lib/KOReaderSync/KOReaderSyncClient.cpp b/lib/KOReaderSync/KOReaderSyncClient.cpp
+index a454fc7..6b66efe 100644
+--- a/lib/KOReaderSync/KOReaderSyncClient.cpp
++++ b/lib/KOReaderSync/KOReaderSyncClient.cpp
+@@ -1,8 +1,10 @@
+ #include "KOReaderSyncClient.h"
+ 
++#include <Arduino.h>
+ #include <ArduinoJson.h>
+ #include <HalMemory.h>
+ #include <Logging.h>
++#include <Memory.h>
+ #include <SecureHttpClient.h>
+ 
+ #include <string>
+@@ -23,6 +25,31 @@ constexpr char DEVICE_NAME[] = "CrossPoint";
+ constexpr uint32_t MIN_FREE_FOR_TLS = 35000;
+ constexpr uint32_t MIN_BLOCK_FOR_TLS = 20000;
+ 
++// ISRG Root X2 from the Mozilla CA store. A failed verification stays offline.
++void configureTransport(freeink::SecureHttpClient& http) {
++  if (KOREADER_STORE.isYbxServer()) {
++    static constexpr char root[] = R"cert(-----BEGIN CERTIFICATE-----
++MIICGzCCAaGgAwIBAgIQQdKd0XLq7qeAwSxs6S+HUjAKBggqhkjOPQQDAzBPMQsw
++CQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2gg
++R3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMjAeFw0yMDA5MDQwMDAwMDBaFw00
++MDA5MTcxNjAwMDBaME8xCzAJBgNVBAYTAlVTMSkwJwYDVQQKEyBJbnRlcm5ldCBT
++ZWN1cml0eSBSZXNlYXJjaCBHcm91cDEVMBMGA1UEAxMMSVNSRyBSb290IFgyMHYw
++EAYHKoZIzj0CAQYFK4EEACIDYgAEzZvVn4CDCuwJSvMWSj5cz3es3mcFDR0HttwW
+++1qLFNvicWDEukWVEYmO6gbf9yoWHKS5xcUy4APgHoIYOIvXRdgKam7mAHf7AlF9
++ItgKbppbd9/w+kHsOdx1ymgHDB/qo0IwQDAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0T
++AQH/BAUwAwEB/zAdBgNVHQ4EFgQUfEKWrt5LSDv6kviejM9ti6lyN5UwCgYIKoZI
++zj0EAwMDaAAwZQIwe3lORlCEwkSHRhtFcP9Ymd70/aTSVaYgLXTWNLxBo1BfASdW
++tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
++/q4AaOeMSQ+2b1tbFfLn
++-----END CERTIFICATE-----
++)cert";
++    http.setCACert(root);
++    http.setTimeout(4000);
++    return;
++  }
++  http.setInsecure();
++}
++
+ // Apply the shared KOSync auth headers after begin(). x-auth-* is the native
+ // KOSync scheme; Basic auth is added for Calibre-Web-Automated compatibility.
+ void applyAuthHeaders(freeink::SecureHttpClient& http) {
+@@ -66,7 +93,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::authenticate() {
+   if (insufficientHeap()) return LOW_MEMORY;
+ 
+   freeink::SecureHttpClient http;
+-  http.setInsecure();
++  configureTransport(http);
+   if (!http.begin(url)) {
+     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
+     return NETWORK_ERROR;
+@@ -106,7 +133,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::createUser() {
+   serializeJson(doc, body);
+ 
+   freeink::SecureHttpClient http;
+-  http.setInsecure();
++  configureTransport(http);
+   if (!http.begin(url)) {
+     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
+     return NETWORK_ERROR;
+@@ -134,20 +161,40 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
+     return NO_CREDENTIALS;
+   }
+ 
+-  const std::string url =
+-      KOREADER_STORE.getBaseUrl() + "/syncs/progress/" + documentHash + "?position_kinds=locator,percentage";
++  const std::string url = KOREADER_STORE.getBaseUrl() + "/syncs/progress/" + documentHash +
++                          (KOREADER_STORE.isYbxServer() ? "" : "?position_kinds=locator,percentage");
+   LOG_DBG("KOSync", "Getting progress: %s (heap: %u)", url.c_str(), (unsigned)ESP.getFreeHeap());
+   if (insufficientHeap()) return LOW_MEMORY;
+ 
+   freeink::SecureHttpClient http;
+-  http.setInsecure();
++  configureTransport(http);
+   if (!http.begin(url)) {
+     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
+     return NETWORK_ERROR;
+   }
+   applyCustomHeaders(http);
+   applyAuthHeaders(http);
+-  const int httpCode = http.GET();
++  const bool ybx = KOREADER_STORE.isYbxServer();
++  constexpr size_t maxReply = 2048;
++  std::unique_ptr<char[]> response;
++  size_t used = 0;
++  int httpCode;
++  if (ybx) {
++    response = makeUniqueNoThrow<char[]>(maxReply);
++    if (!response) return LOW_MEMORY;
++    const uint32_t started = millis();
++    httpCode = http.GET(
++        [&](const uint8_t* data, size_t size) {
++          if (size > maxReply - used) return false;
++          memcpy(response.get() + used, data, size);
++          used += size;
++          return true;
++        },
++        [started]() { return millis() - started >= 5000U; });
++    if (!http.responseComplete()) httpCode = -1;
++  } else {
++    httpCode = http.GET();
++  }
+   lastHttpCode = httpCode;
+ 
+   LOG_DBG("KOSync", "Get progress response: %d", httpCode);
+@@ -168,7 +215,8 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
+ 
+   if (httpCode >= 200 && httpCode < 300) {
+     JsonDocument doc;
+-    const DeserializationError error = deserializeJson(doc, http.getString().c_str());
++    const DeserializationError error =
++        ybx ? deserializeJson(doc, response.get(), used) : deserializeJson(doc, http.getString().c_str());
+     http.end();
+ 
+     if (error) {
+@@ -176,6 +224,12 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
+       return JSON_ERROR;
+     }
+ 
++    if (KOREADER_STORE.isYbxServer()) {
++      const float value = doc["percentage"] | -1.0f;
++      if (!doc["percentage"].is<float>() || !(value >= 0.0f && value <= 1.0f) ||
++          (!doc["document"].isNull() && doc["document"].as<std::string>() != documentHash))
++        return JSON_ERROR;
++    }
+     outProgress.document = documentHash;
+     outProgress.progress = doc["progress"].as<std::string>();
+     normalizeEpubBodies(outProgress.progress);
+@@ -253,7 +307,13 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
+       }
+     }
+   }
+-  doc["progress"] = progress.progress;
++  if (KOREADER_STORE.isYbxServer()) {
++    char percent[12];
++    snprintf(percent, sizeof(percent), "%.2f", progress.percentage * 100.0);
++    doc["progress"] = std::string(percent);
++  } else {
++    doc["progress"] = progress.progress;
++  }
+   doc["percentage"] = progress.percentage;
+   doc["device"] = DEVICE_NAME;
+   doc["device_id"] = DEVICE_ID;
+@@ -276,7 +336,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
+   LOG_DBG("KOSync", "Request body: %s", body.c_str());
+ 
+   freeink::SecureHttpClient http;
+-  http.setInsecure();
++  configureTransport(http);
+   if (!http.begin(url)) {
+     LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
+     return NETWORK_ERROR;
+@@ -284,7 +344,16 @@ KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgr
+   applyCustomHeaders(http);
+   applyAuthHeaders(http);
+   http.addHeader("Content-Type", "application/json");
+-  const int httpCode = http.sendRequest("PUT", body);
++  int httpCode;
++  if (KOREADER_STORE.isYbxServer()) {
++    const uint32_t started = millis();
++    httpCode = http.sendRequest(
++        "PUT", reinterpret_cast<const uint8_t*>(body.data()), body.size(), [](const uint8_t*, size_t) { return true; },
++        [started]() { return millis() - started >= 5000U; });
++    if (!http.responseComplete()) httpCode = -1;
++  } else {
++    httpCode = http.sendRequest("PUT", body);
++  }
+   http.end();
+   lastHttpCode = httpCode;
+ 
+diff --git a/platformio.ini b/platformio.ini
+index 41c17f3..83fce8d 100644
+--- a/platformio.ini
++++ b/platformio.ini
+@@ -4,7 +4,7 @@ build_cache_dir = .cache
+ extra_configs = platformio.local.ini
+ 
+ [crosspoint]
+-version = 2.1.0
++version = 2.1.0-polka.1
+ 
+ [base]
+ platform = https://github.com/pioarduino/platform-espressif32/releases/download/55.03.311/platform-espressif32.zip
+@@ -108,6 +108,9 @@ build_flags =
+ # SP_SMALL trades the large precomputed point tables for smaller flash.
+   -DWOLFSSL_HAVE_SP_ECC
+   -DWOLFSSL_SP_SMALL
++  ; YBX uses SHA-384 signatures and P-384 intermediate certificates.
++  -DWOLFSSL_SHA384
++  -DWOLFSSL_SP_384
+ # Arduino-wolfSSL's user_settings.h enables TLS extensions, supported curves,
+ # HKDF, and RSA-PSS when WOLFSSL_TLS13 is set. Do not repeat those defines here:
+ # GCC reports every library translation unit as a macro redefinition.
+diff --git a/src/activities/reader/EpubReaderActivity.cpp b/src/activities/reader/EpubReaderActivity.cpp
+index 40d2a2a..d1e3b29 100644
+--- a/src/activities/reader/EpubReaderActivity.cpp
++++ b/src/activities/reader/EpubReaderActivity.cpp
+@@ -267,6 +267,7 @@ EpubReaderActivity::~EpubReaderActivity() {
+ }
+ 
+ bool EpubReaderActivity::loadBook() {
++  const auto remote = syncEngine::ybxOnOpen(bookPath, renderer);
+   auto loadedEpub = makeUniqueNoThrow<Epub>(bookPath, "/.crosspoint");
+   if (!loadedEpub) {
+     LOG_ERR("ERS", "Failed to allocate EPUB object");
+@@ -341,6 +342,36 @@ bool EpubReaderActivity::loadBook() {
+     }
+   }
+ 
++  // A legacy cache or a return from manual sync can lack a page count.
++  // In that case keep its precise local location. Never jump mid-session.
++  if (remote && epub->getBookSize() && currentSpineIndex >= 0 && currentSpineIndex < epub->getSpineItemsCount() &&
++      (!progressLoaded || (cachedChapterTotalPageCount > 0 && nextPageNumber < cachedChapterTotalPageCount))) {
++    const float next = progressLoaded
++                           ? epub->calculateProgress(currentSpineIndex, static_cast<float>(nextPageNumber + 1) /
++                                                                            cachedChapterTotalPageCount)
++                           : 0.0f;
++    if (*remote >= next && !(progressLoaded && next >= 1.0f)) {
++      // The cache returns the first cumulative size >= the requested byte.
++      // Keep fractional bytes until page mapping and prefer the following
++      // chapter at an exact boundary. YBX stores four decimal places.
++      const double size = epub->getBookSize();
++      const double target = std::min(size, (static_cast<double>(*remote) + 0.0000001) * size);
++      const size_t lookup = std::min(epub->getBookSize(), static_cast<size_t>(target) + 1);
++      const int found = epub->getSpineIndexForSize(lookup);
++      if (found >= 0 && (!progressLoaded || found >= currentSpineIndex)) {
++        const size_t start = found > 0 ? epub->getCumulativeSpineItemSize(found - 1) : 0;
++        const size_t end = epub->getCumulativeSpineItemSize(found);
++        if (end > start && target >= start && target <= end) {
++          clearDeferredReposition();
++          currentSpineIndex = found;
++          nextPageNumber = 0;
++          pendingSpineProgress = static_cast<float>((target - start) / (end - start));
++          pendingPercentJump = true;
++        }
++      }
++    }
++  }
++
+   loadLinkStack();
+   loadCachedBookmarks();
+   if (!CLIPPINGS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub")) {
+@@ -3544,6 +3575,7 @@ void EpubReaderActivity::restoreSavedPosition() {
+ void EpubReaderActivity::prepareForSleep() {
+   ReaderActivity::prepareForSleep();
+   if (!epub || !KOREADER_STORE.getSyncOnSleep() || !KOREADER_STORE.hasCredentials()) return;
++  if (syncEngine::ybxAutoEnabled() && (!pageRendered.load(std::memory_order_acquire) || pendingPercentJump)) return;
+   // Sync On Sleep runs after this activity is gone, so hand over the position now.
+   // ActivityManager already holds the render lock here; taking it again would deadlock.
+   CrossPointPosition position = getCurrentPosition();
+@@ -3553,7 +3585,7 @@ void EpubReaderActivity::prepareForSleep() {
+     position = {epub->getSpineItemsCount() - 1, 1, 2};
+     position.hasResolvedSpineIndex = true;
+   }
+-  syncEngine::noteSleepBook(epub->getPath(), position);
++  syncEngine::noteSleepBook(epub->getPath(), position, isAtEndOfBook());
+ }
+ 
+ void EpubReaderActivity::loadCachedBookmarks() {
+diff --git a/src/main.cpp b/src/main.cpp
+index 9a853fa..05e8fe8 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -377,6 +377,7 @@ static bool loadSleepFrameBuffer() {
+ 
+ // Set while a sleep is in progress once its WiFi join has failed.
+ static bool sleepJoinFailed = false;
++static bool returningToReader = false;
+ 
+ // The saved networks to try at sleep, best first, at most two. One saved
+ // network is tried directly. With several, a scan finds which are in range:
+@@ -418,11 +419,15 @@ static std::vector<WifiCredential> pickSleepNetworks() {
+ // Bounded by a 10-second deadline per network, two networks at most, and
+ // skipped below 20% battery; every reason
+ // for not connecting is logged, because sleep itself never reports a failure.
+-static bool joinWifiForSleep(const bool showPopup) {
++enum class JoinPurpose { Sleep, OpenBook };
++static bool joinWifiForSleep(const bool showPopup, JoinPurpose purpose = JoinPurpose::Sleep) {
++  const bool opening = purpose == JoinPurpose::OpenBook;
+   if (WiFi.status() == WL_CONNECTED) return true;
+   // Plugin delivery and book sync both call this; a failed join is not repeated in the same sleep.
+-  if (sleepJoinFailed) return false;
+-  sleepJoinFailed = true;
++  if (!opening) {
++    if (sleepJoinFailed) return false;
++    sleepJoinFailed = true;
++  }
+   // A failed reading is not a low battery: only a known low level skips the join.
+   uint16_t battery = 0;
+   if (!powerManager.readBatteryPercentage(battery)) {
+@@ -433,9 +438,18 @@ static bool joinWifiForSleep(const bool showPopup) {
+   }
+   // Sleep can be the first WiFi use since boot or deep-sleep wake.
+   WIFI_STORE.loadFromFile();
++  if (!WIFI_STORE.getCredentialCount()) return false;
+   if (showPopup) GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+   WiFi.mode(WIFI_STA);
+-  const std::vector<WifiCredential> networks = pickSleepNetworks();
++  std::vector<WifiCredential> networks;
++  if (opening) {
++    // No blocking scan on the first-page path.
++    auto saved = WIFI_STORE.findCredential(WIFI_STORE.getLastConnectedSsid());
++    if (!saved) saved = WIFI_STORE.getCredentialAt(0);
++    if (saved) networks.push_back(std::move(*saved));
++  } else {
++    networks = pickSleepNetworks();
++  }
+   if (networks.empty()) {
+     LOG_INF("SLP", "Sleep WiFi join skipped: no saved network in range");
+     return false;
+@@ -453,11 +467,12 @@ static bool joinWifiForSleep(const bool showPopup) {
+     WiFi.disconnect(true, true);
+     delay(100);
+     WiFi.begin(network.ssid.c_str(), network.password.c_str());
+-    const unsigned long joinDeadline = millis() + 10000;
+-    while (WiFi.status() != WL_CONNECTED && millis() < joinDeadline) {
++    const unsigned long start = millis();
++    while (WiFi.status() != WL_CONNECTED && millis() - start < (opening ? 3500UL : 10000UL)) {
+       delay(100);
+     }
+     if (WiFi.status() == WL_CONNECTED) break;
++    if (opening) return false;
+     LOG_INF("SLP", "Join of %s timed out (status %d)", network.ssid.c_str(), static_cast<int>(WiFi.status()));
+   }
+   if (WiFi.status() != WL_CONNECTED) return false;
+@@ -468,6 +483,37 @@ static bool joinWifiForSleep(const bool showPopup) {
+   return true;
+ }
+ 
++static bool haveYbxClock() {
++  if (!trustedtime::trustedNow()) trustedtime::syncNow(1200);
++  return trustedtime::trustedNow() != 0;
++}
++
++// Borrow the framebuffer before loading the EPUB. Never take over another
++// activity's radio or start WiFi alongside the Bluetooth page turner.
++std::optional<float> syncEngine::ybxOnOpen(const std::string& path, GfxRenderer& display) {
++  if (returningToReader) {
++    returningToReader = false;
++    return {};
++  }
++  if (!ybxAutoEnabled() || bleturner::holdsHeap() || WiFi.getMode() != WIFI_MODE_NULL) return {};
++  std::optional<float> percent;
++  if (joinWifiForSleep(false, JoinPurpose::OpenBook) && haveYbxClock()) {
++    RenderLock lock;
++    GfxRenderer::FrameBufferLoan loan(display);
++    const std::string id = documentId(path);
++    KOReaderProgress place;
++    if (!id.empty() && KOReaderSyncClient::getProgress(id, place) == KOReaderSyncClient::OK &&
++        place.percentage > 0.0f && place.percentage <= 1.0f) {
++      percent = place.percentage;
++    }
++  }
++  if (WiFi.getMode() != WIFI_MODE_NULL) {
++    WiFi.disconnect(true);
++    WiFi.mode(WIFI_OFF);
++  }
++  return percent;
++}
++
+ constexpr pluginevents::DrainLimits SLEEP_DRAIN_LIMITS{4, 15000};
+ 
+ // Plugin-event delivery on the way into deep sleep. sleep.enter is delivered
+@@ -536,6 +582,7 @@ static void syncBookOnSleep(const bool allowNetwork) {
+   }
+ #endif
+   if (!joinWifiForSleep(false)) return;
++  if (syncEngine::ybxAutoEnabled() && !haveYbxClock()) return;
+   {
+     RenderLock lock;
+     GfxRenderer::FrameBufferLoan loan(renderer);
+@@ -942,7 +989,9 @@ void setup() {
+     activityManager.goToCrashReport();
+   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
+              !APP_STATE.openEpubPath.empty()) {
++    returningToReader = true;
+     activityManager.goToReader(APP_STATE.openEpubPath);
++    returningToReader = false;
+   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_JOIN_NETWORK) {
+     // Rebooted on the way *into* File Transfer > Join Network for a fresh heap;
+     // resume that flow directly instead of landing on home.
+diff --git a/src/sync/SyncEngine.h b/src/sync/SyncEngine.h
+index 7f62c00..2a8a745 100644
+--- a/src/sync/SyncEngine.h
++++ b/src/sync/SyncEngine.h
+@@ -6,6 +6,7 @@
+ #include <string>
+ 
+ class Epub;
++class GfxRenderer;
+ struct CrossPointPosition;
+ struct SavedProgressPosition;
+ 
+@@ -47,11 +48,15 @@ KOReaderProgress localProgress(const std::string& documentHash, const std::strin
+ 
+ // Sync On Sleep. The reader records its book and position before sleep starts;
+ // syncOnSleep() runs after the reader has closed, when its memory is free.
+-void noteSleepBook(const std::string& bookPath, const CrossPointPosition& position);
++void noteSleepBook(const std::string& bookPath, const CrossPointPosition& position, bool finished);
+ // The reader may move a finished book while it closes; the recorded path follows it.
+ void sleepBookMoved(const std::string& from, const std::string& to);
+ bool sleepSyncPending();
+ 
++// The Polka distribution uses the existing Smart + Sync on Sleep opt-in.
++bool ybxAutoEnabled();
++std::optional<float> ybxOnOpen(const std::string& path, GfxRenderer& display);
++
+ // Maps the recorded position into the upload. The chapter mapper borrows the
+ // framebuffer: the caller holds a FrameBufferLoan with rendering locked, and
+ // nothing may be drawn from the framebuffer afterwards. False: nothing to sync.
+diff --git a/src/sync/SyncOnSleep.cpp b/src/sync/SyncOnSleep.cpp
+index a55cbd8..788375a 100644
+--- a/src/sync/SyncOnSleep.cpp
++++ b/src/sync/SyncOnSleep.cpp
+@@ -15,6 +15,7 @@ namespace {
+ struct SleepBook {
+   std::string path;
+   CrossPointPosition position;
++  bool finished;
+   KOReaderProgress progress;  // filled by prepareSleepSync()
+ };
+ // Lives only between the reader's pre-sleep hook and syncOnSleep().
+@@ -76,8 +77,20 @@ KOReaderProgress syncEngine::localProgress(const std::string& documentHash, cons
+   return progress;
+ }
+ 
+-void syncEngine::noteSleepBook(const std::string& bookPath, const CrossPointPosition& position) {
+-  sleepBook = SleepBook{bookPath, position, {}};
++bool syncEngine::ybxAutoEnabled() {
++  const auto& store = KOREADER_STORE;
++  if (!store.getSyncOnSleep() || !store.hasCredentials() || store.getServerType() != KOReaderServerType::KOSYNC ||
++      store.getSyncBehavior() != KOReaderSyncBehavior::SMART || store.getMatchMethod() != DocumentMatchMethod::BINARY ||
++      store.getSendMetadata() || store.getSyncClippings() || !store.isYbxServer())
++    return false;
++  for (const auto& header : store.getCustomHeaders()) {
++    if (!header.name.empty() || !header.value.empty()) return false;
++  }
++  return true;
++}
++
++void syncEngine::noteSleepBook(const std::string& bookPath, const CrossPointPosition& position, bool finished) {
++  sleepBook = SleepBook{bookPath, position, finished, {}};
+ }
+ 
+ void syncEngine::sleepBookMoved(const std::string& from, const std::string& to) {
+@@ -96,8 +109,22 @@ bool syncEngine::prepareSleepSync() {
+     sleepBook.reset();
+     return false;
+   }
+-  sleepBook->progress = localProgress("", sleepBook->path, epub.get(), sleepBook->position,
+-                                      ProgressMapper::toSavedProgress(epub, sleepBook->position));
++  if (!ybxAutoEnabled()) {
++    sleepBook->progress = localProgress("", sleepBook->path, epub.get(), sleepBook->position,
++                                        ProgressMapper::toSavedProgress(epub, sleepBook->position));
++  } else if (sleepBook->finished) {
++    sleepBook->progress.percentage = 1.0f;
++  } else {
++    // An opening percentage maps to floor(fraction * pages). Publish the
++    // start of the displayed page. Page / (pages - 1) can falsely finish a book.
++    const auto& position = sleepBook->position;
++    if (position.totalPages <= 0 || position.pageNumber < 0 || position.pageNumber >= position.totalPages) {
++      sleepBook.reset();
++      return false;
++    }
++    sleepBook->progress.percentage = epub->calculateProgress(
++        position.spineIndex, static_cast<float>(position.pageNumber) / static_cast<float>(position.totalPages));
++  }
+   return true;
+ }
+ 
+@@ -114,6 +141,12 @@ void syncEngine::syncOnSleep() {
+     return;
+   }
+   // Never move the server backwards without the user: a further remote position waits for a manual sync.
++  if (ybxAutoEnabled()) {
++    // A missing edition or parse error is not permission to create a remote place.
++    if (remote.result != KOReaderSyncClient::OK ||
++        !(progress.percentage > remote.remote.percentage && progress.percentage <= 1.0f))
++      return;
++  }
+   const bool upload = remote.result == KOReaderSyncClient::NOT_FOUND ||
+                       (remote.result == KOReaderSyncClient::OK && progress.percentage >= remote.remote.percentage);
+   if (!upload) {
